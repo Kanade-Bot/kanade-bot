@@ -232,8 +232,8 @@ async def parse_onebot_message_for_ai(
         sender = reply.sender
         sender_info = build_sender_info(sender.card or sender.nickname, str(sender.user_id))
         # TODO 未来可以添加消息id引用
-        # reply_view = reply.message.to_rich_text()
-        text_parts.append(f"[引用 {sender_info} 的消息]")
+        reply_view = reply.message.to_rich_text()[:100]  # 截断过长的引用消息
+        text_parts.append(f"[引用 {sender_info} 的消息: {reply_view}]")
 
     # 逐段处理消息：图片解析为附件并留下占位文本，其余消息段按类型格式化为文字
     for segment in message:

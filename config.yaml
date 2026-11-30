@@ -184,7 +184,7 @@ print_kanade_banner: true
 print_pydantic_ai_banner: true
 
 watchdog:
-  github_repo: njdldkl666699/kanade-bot
+  github_repo: Kanade-Bot/kanade-bot
   github_branch: main
   poll_interval: 30
   user_agent: "kanade-watchdog"
