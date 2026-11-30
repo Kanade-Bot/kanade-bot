@@ -8,8 +8,12 @@
 只读工具：以 mode=ro 打开数据库（WAL 恢复受限时回退普通连接，仅执行 SELECT），
 不 import 项目内模块，blob 占位符格式与 message_blobs.BLOB_REF_PREFIX 保持一致。
 
+思考（ThinkingPart）默认展开渲染：响应卡头标出思考字符数 / 推理 token，模型本轮
+未思考的响应标「无思考」；`?think=0` 整页折叠（分页链接透传），页头芯片可切换。
+
 用法：
     uv run -m scripts.session_viewer [--host 127.0.0.1] [--port 8770] [--no-browser]
+    # 浏览器：/view?db=<路径>[&page=N][&think=0]
 """
 
 import argparse
@@ -217,10 +221,43 @@ def _retry_cause(part: object) -> str:
 
 
 def _usage_view(usage: object) -> dict:
+    details = getattr(usage, "details", None) or {}
+    reasoning = getattr(usage, "output_reasoning_tokens", 0) or 0
     return {
         "input": getattr(usage, "input_tokens", 0) or 0,
         "cache": getattr(usage, "cache_read_tokens", 0) or 0,
         "output": getattr(usage, "output_tokens", 0) or 0,
+        # 旧版 usage 无 output_reasoning_tokens 时回退 details.reasoning_tokens
+        "reasoning": reasoning or details.get("reasoning_tokens", 0) or 0,
+    }
+
+
+def _thinking_view(part: object, blob_meta: dict[str, str], db_q: str) -> dict:
+    """ThinkingPart → 视图模型
+
+    正文之外的 provider / id / signature 只进 summary 的 tooltip（调试签名回放用，
+    不占正文空间）；正文为空（如仅携带签名的加密思考）时由模板给出说明。
+    """
+    blocks = _content_items(getattr(part, "content", ""), blob_meta, db_q)
+    tips = [
+        f"{k}={v}"
+        for k, v in (
+            ("provider", getattr(part, "provider_name", None)),
+            ("id", getattr(part, "id", None)),
+        )
+        if v
+    ]
+    if getattr(part, "signature", None):
+        tips.append("signature=<set>")
+    extras = sorted((getattr(part, "provider_details", None) or {}).keys())
+    if extras:
+        tips.append("provider_details=" + ",".join(extras))
+    return {
+        "type": "thinking",
+        "blocks": blocks,
+        "chars": sum(len(b.get("text", "")) for b in blocks),
+        "signed": bool(getattr(part, "signature", None)),
+        "meta": " · ".join(tips),
     }
 
 
@@ -287,13 +324,7 @@ def convert_message(msg: object, blob_meta: dict[str, str], db_q: str) -> dict:
                 {"type": "text", "blocks": _content_items(part.content, blob_meta, db_q)}
             )
         elif isinstance(part, ThinkingPart):
-            view["parts"].append(
-                {
-                    "type": "thinking",
-                    "blocks": _content_items(part.content, blob_meta, db_q),
-                    "chars": len(part.content or ""),
-                }
-            )
+            view["parts"].append(_thinking_view(part, blob_meta, db_q))
         elif isinstance(part, ToolCallPart):
             view["parts"].append(
                 {
@@ -317,6 +348,13 @@ def convert_message(msg: object, blob_meta: dict[str, str], db_q: str) -> dict:
             )
         else:
             view["parts"].append({"type": "unknown", "name": type(part).__name__})
+
+    if isinstance(msg, ModelResponse):
+        # 思考汇总烘进消息视图（Jinja 宏不读 render context）：
+        # think_parts=0 用于区分「模型本轮未思考」与「查看器未渲染」
+        thinks = [p for p in view["parts"] if p["type"] == "thinking"]
+        view["think_parts"] = len(thinks)
+        view["think_chars"] = sum(p["chars"] for p in thinks)
     return view
 
 
@@ -454,6 +492,7 @@ def build_view_data(db: Path, page: int, page_size: int) -> dict:
 
     # ---- 行视图 ----
     part_counter: Counter[str] = Counter()
+    think_chars = 0  # 本页行内思考正文总字符数（不含 marks 快照）
     msg_count = 0
     row_views = []
     seen_instructions: set[str] = set()  # 页内去重（含 marks 快照），每版本仅首见渲染
@@ -465,6 +504,8 @@ def build_view_data(db: Path, page: int, page_size: int) -> dict:
             for m in converted["messages"]:
                 for p in m["parts"]:
                     part_counter[p["type"]] += 1
+                    if p["type"] == "thinking":
+                        think_chars += p["chars"]
         row_views.append({"seq": seq, "ts": ts_fmt(created_at), "payload": converted, "covered": 0})
 
     # ---- 压缩事件视图 ----
@@ -524,6 +565,7 @@ def build_view_data(db: Path, page: int, page_size: int) -> dict:
         "msg_count": msg_count,
         "page_rows": len(row_views),
         "part_stats": dict(part_counter.most_common()),
+        "think_chars": think_chars,
         "first_ts": first_ts,
         "last_ts": last_ts,
         "rows": row_views,
@@ -671,10 +713,25 @@ TEMPLATE = r"""<!doctype html>
   .blob-missing { display: inline-block; background: #4a3a20; color: var(--yellow); border-radius: 6px;
                   padding: 1px 8px; font-size: 11px; font-family: var(--mono); margin: 4px 0; }
 
-  details.think { margin: 4px 0; }
+  /* 思考（ThinkingPart）：默认展开，左侧紫线 + 淡底与正文区分；?think=0 时整页折叠。
+     与 instructions 折叠块（details.instr）刻意使用不同外观，避免被当作系统提示词略过 */
+  details.think { margin: 6px 0; padding: 3px 12px 7px; border-left: 2px solid var(--purple);
+                  background: #17131f; border-radius: 0 8px 8px 0; }
+  details.think:not([open]) { padding-bottom: 3px; background: none; }
   details.think > summary { cursor: pointer; color: var(--purple); font-size: 11.5px;
                             font-family: var(--mono); user-select: none; }
-  details.think .ctext { color: #97a3ba; font-size: 12px; margin-top: 4px; }
+  details.think .ctext { color: #a9a5bf; font-size: 12px; margin-top: 4px; }
+  details.think .empty-note { color: var(--dim); font-size: 11.5px; font-style: italic; }
+  details.instr { margin: 4px 0; }
+  details.instr > summary { cursor: pointer; color: var(--purple); font-size: 11.5px;
+                            font-family: var(--mono); user-select: none; }
+  details.instr .ctext { color: #97a3ba; font-size: 12px; margin-top: 4px; }
+  .msg .kindline .reason { color: var(--purple); }
+  .msg .kindline .nothink { color: var(--dim); opacity: .75; font-style: italic; }
+  a.chip { color: var(--text); }
+  a.chip:hover { border-color: var(--accent); text-decoration: none; color: var(--accent); }
+  .chips a.chip-btn { margin-left: auto; border-color: #55407a; color: var(--purple); }
+  .chips a.chip-btn:hover { border-color: var(--purple); color: var(--purple); }
 
   /* 压缩摘要（CompactionPart）：紫色虚线框与压缩事件时间线同色系 */
   details.compaction { border: 1px dashed #55407a; background: #191327; border-radius: 8px;
@@ -812,11 +869,17 @@ PAGE_VIEW = r"""{% extends "base" %}
   {% endfor %}
 {% endmacro %}
 
-{% macro message_card(m) %}
+{% macro message_card(m, think_open=True) %}
 <div class="msg {{ m.kind }}">
   <div class="kindline">
     <span>{% if m.kind == 'request' %}▶ request{% elif m.kind == 'response' %}◀ response{% else %}{{ m.kind }}{% endif %}</span>
     {% if m.usage %}<span>{{ '{:,}'.format(m.usage.input) }} in · {{ '{:,}'.format(m.usage.cache) }} cache · {{ '{:,}'.format(m.usage.output) }} out</span>{% endif %}
+    {% if m.kind == 'response' %}
+      {# 思考状态显式标出：有思考 / 有推理 token 但无正文 / 模型本轮未思考 #}
+      {% if m.think_parts %}<span class="reason">💭 思考 {{ '{:,}'.format(m.think_chars) }} 字符{% if m.usage.reasoning %} · {{ '{:,}'.format(m.usage.reasoning) }} tok{% endif %}</span>
+      {% elif m.usage.reasoning %}<span class="reason">💭 推理 {{ '{:,}'.format(m.usage.reasoning) }} tok · 无思考正文</span>
+      {% else %}<span class="nothink">无思考</span>{% endif %}
+    {% endif %}
     {% if m.model %}<span class="model">{{ m.model }}</span>{% endif %}
     {% if m.finish %}<span>{{ m.finish }}</span>{% endif %}
   </div>
@@ -831,7 +894,7 @@ PAGE_VIEW = r"""{% extends "base" %}
       <div class="part system"><span class="badge b-sys">{{ p.label }}</span>
         <div class="ctext" style="color:#97a3ba;font-size:12px;margin-top:4px">{{ p.content }}</div></div>
     {% elif p.type == 'instructions' %}
-      <details class="think">
+      <details class="instr">
         <summary>📋 instructions{% if p.ver %} v{{ p.ver }}/{{ p.total }} · 全会话 {{ p.count }} 次（重复已折叠）{% endif %} · {{ '{:,}'.format(p.chars) }} 字符</summary>
         <div class="ctext">{{ p.content }}</div>
       </details>
@@ -854,9 +917,10 @@ PAGE_VIEW = r"""{% extends "base" %}
         <div style="margin-top:2px">{{ content_block(p.blocks) }}</div>
       </div>
     {% elif p.type == 'thinking' %}
-      <details class="think">
-        <summary>💭 thinking · {{ p.chars }} 字符</summary>
-        {{ content_block(p.blocks) }}
+      <details class="think"{% if think_open %} open{% endif %}>
+        <summary{% if p.meta %} title="{{ p.meta }}"{% endif %}>💭 思考 · {{ '{:,}'.format(p.chars) }} 字符{% if p.signed %} · 含签名{% endif %}</summary>
+        {% if p.blocks %}{{ content_block(p.blocks) }}
+        {% else %}<div class="ctext empty-note">（无思考正文{% if p.signed %}，仅携带签名{% endif %}）</div>{% endif %}
       </details>
     {% elif p.type == 'compaction' %}
       <details class="compaction">
@@ -872,17 +936,20 @@ PAGE_VIEW = r"""{% extends "base" %}
 {% endmacro %}
 
 {% block content %}
+  {% set tq = '' if think_open else '&think=0' %}
   <div class="chips">
     <span class="chip">行 <b>{{ '{:,}'.format(total_rows) }}</b></span>
     <span class="chip">本页消息 <b>{{ msg_count }}</b></span>
     <span class="chip">压缩事件 <b>{{ marks | length }}</b></span>
     <span class="chip">blobs <b>{{ blobs_count }}</b> · {{ blobs_bytes | human }}</span>
     {% if instr_total %}<span class="chip">instructions <b>{{ instr_total }}</b> 条 · {{ instr_versions }} 版本（去重展示）</span>{% endif %}
-    {% for k, v in part_stats.items() %}
+    {% if part_stats.get('thinking') %}<span class="chip">💭 思考 <b>{{ part_stats.get('thinking') }}</b> 段 · <b>{{ '{:,}'.format(think_chars) }}</b> 字符</span>{% endif %}
+    {% for k, v in part_stats.items() if k != 'thinking' %}
       <span class="chip">{{ k }} <b>{{ v }}</b></span>
     {% endfor %}
     <span class="chip">首条 {{ first_ts }}</span>
     <span class="chip">末条 {{ last_ts }}</span>
+    {% if rows %}<a class="chip chip-btn" href="/view?db={{ db_q }}&page={{ page }}{% if think_open %}&think=0{% endif %}">{% if think_open %}收起全部思考 ▴{% else %}展开全部思考 ▾{% endif %}</a>{% endif %}
   </div>
 
   {% if marks %}
@@ -910,7 +977,7 @@ PAGE_VIEW = r"""{% extends "base" %}
       {% if mk.result_messages %}
         <div style="margin-top:10px">
           <div style="font-size:11px;color:var(--dim);margin-bottom:4px">压缩产物快照（summarizing 恢复时直接使用）：</div>
-          {% for m in mk.result_messages %}{{ message_card(m) }}{% endfor %}
+          {% for m in mk.result_messages %}{{ message_card(m, think_open) }}{% endfor %}
         </div>
       {% elif mk.has_result %}
         <div class="parse-error" style="margin-top:8px">产物解析失败：{{ mk.result_messages.error }}
@@ -923,15 +990,15 @@ PAGE_VIEW = r"""{% extends "base" %}
 
   {% if total_pages > 1 %}
   <div class="pager">
-    <a href="/view?db={{ db_q }}&page=1">« 最早</a>
-    {% if page > 1 %}<a href="/view?db={{ db_q }}&page={{ page - 1 }}">‹ 上一页</a>{% endif %}
+    <a href="/view?db={{ db_q }}&page=1{{ tq }}">« 最早</a>
+    {% if page > 1 %}<a href="/view?db={{ db_q }}&page={{ page - 1 }}{{ tq }}">‹ 上一页</a>{% endif %}
     {% for p in pages %}
       {% if p is none %}<span class="gap">…</span>
       {% elif p == page %}<span class="cur">{{ p }} / {{ total_pages }}</span>
-      {% else %}<a href="/view?db={{ db_q }}&page={{ p }}">{{ p }}</a>{% endif %}
+      {% else %}<a href="/view?db={{ db_q }}&page={{ p }}{{ tq }}">{{ p }}</a>{% endif %}
     {% endfor %}
-    {% if page < total_pages %}<a href="/view?db={{ db_q }}&page={{ page + 1 }}">下一页 ›</a>{% endif %}
-    <a href="/view?db={{ db_q }}&page={{ total_pages }}">最新 »</a>
+    {% if page < total_pages %}<a href="/view?db={{ db_q }}&page={{ page + 1 }}{{ tq }}">下一页 ›</a>{% endif %}
+    <a href="/view?db={{ db_q }}&page={{ total_pages }}{{ tq }}">最新 »</a>
   </div>
   {% endif %}
 
@@ -942,7 +1009,7 @@ PAGE_VIEW = r"""{% extends "base" %}
       {% if rv.covered %}<span class="cov">⚙ 已被 {{ rv.covered }} 条压缩事件覆盖</span>{% endif %}
     </div>
     {% if rv.payload.ok %}
-      {% for m in rv.payload.messages %}{{ message_card(m) }}{% endfor %}
+      {% for m in rv.payload.messages %}{{ message_card(m, think_open) }}{% endfor %}
     {% else %}
       <div class="parse-error">⚠ payload 解析失败：{{ rv.payload.error }}
         <pre>{{ rv.payload.raw_head }}</pre></div>
@@ -960,15 +1027,15 @@ PAGE_VIEW = r"""{% extends "base" %}
 
   {% if total_pages > 1 %}
   <div class="pager">
-    <a href="/view?db={{ db_q }}&page=1">« 最早</a>
-    {% if page > 1 %}<a href="/view?db={{ db_q }}&page={{ page - 1 }}">‹ 上一页</a>{% endif %}
+    <a href="/view?db={{ db_q }}&page=1{{ tq }}">« 最早</a>
+    {% if page > 1 %}<a href="/view?db={{ db_q }}&page={{ page - 1 }}{{ tq }}">‹ 上一页</a>{% endif %}
     {% for p in pages %}
       {% if p is none %}<span class="gap">…</span>
       {% elif p == page %}<span class="cur">{{ p }} / {{ total_pages }}</span>
-      {% else %}<a href="/view?db={{ db_q }}&page={{ p }}">{{ p }}</a>{% endif %}
+      {% else %}<a href="/view?db={{ db_q }}&page={{ p }}{{ tq }}">{{ p }}</a>{% endif %}
     {% endfor %}
-    {% if page < total_pages %}<a href="/view?db={{ db_q }}&page={{ page + 1 }}">下一页 ›</a>{% endif %}
-    <a href="/view?db={{ db_q }}&page={{ total_pages }}">最新 »</a>
+    {% if page < total_pages %}<a href="/view?db={{ db_q }}&page={{ page + 1 }}{{ tq }}">下一页 ›</a>{% endif %}
+    <a href="/view?db={{ db_q }}&page={{ total_pages }}{{ tq }}">最新 »</a>
   </div>
   {% endif %}
 {% endblock %}
@@ -1040,7 +1107,7 @@ def index() -> HTMLResponse:
 
 
 @app.get("/view")
-def view(db: str = "", page: str = "0") -> HTMLResponse:
+def view(db: str = "", page: str = "0", think: str = "1") -> HTMLResponse:
     path = _resolve_db(db)
     if path is None:
         return _error_page("缺少 db 参数", "请从首页选择数据库，或以 /view?db=<路径> 访问", 400)
@@ -1060,7 +1127,8 @@ def view(db: str = "", page: str = "0") -> HTMLResponse:
     except ValueError:
         page_no = 0
     data = build_view_data(path, page_no, PAGE_SIZE)  # page<=0 时跳最新一页
-    return HTMLResponse(render_page("view", **data))
+    # 思考块默认展开（服务端渲染，无客户端状态）；think=0 整页折叠，分页链接透传
+    return HTMLResponse(render_page("view", think_open=think != "0", **data))
 
 
 @app.get("/blob")

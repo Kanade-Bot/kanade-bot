@@ -11,6 +11,7 @@ from pathlib import Path
 from nonebot import logger
 from pydantic_ai import BinaryContent, UserContent
 
+from kanade_bot.utils.common import asia_shanghai_now_str
 from kanade_bot.utils.image import compress_image
 from kanade_bot.utils.parse import ImageInput, build_sender_info
 from kanade_bot.utils.session import SessionInfo
@@ -42,7 +43,7 @@ def _prompt_parts(
 
     if prompt:
         if user_info := build_sender_info(session_info.nickname, session_info.user_id):
-            prompt = f"{user_info}：{prompt}"
+            prompt = f"[{asia_shanghai_now_str('%Y-%m-%d %H:%M')}] {user_info}：{prompt}"
         parts.append("下面是这次用户对你的消息：\n" + prompt)
 
     if staged_images:

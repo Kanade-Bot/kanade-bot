@@ -1,7 +1,8 @@
 # AGENTS.md — kanade-bot 开发指南
 
 面向在仓库内工作的 AI 编码代理（也适用于人类贡献者）。改代码前先通读本文件；
-涉及架构改动时再读 `docs/agent_design/` 对应设计文档。
+涉及架构改动时再读 `docs/agent_design/` 对应设计文档。文中的命令都应能照字面
+执行；发现与代码不一致时以代码为准，并顺手修正本文件。
 
 ## 项目是什么
 
@@ -20,17 +21,23 @@ SQLite 持久化、水晶计费；外围是娱乐与工具插件。
 uv sync                                    # 安装依赖（可选组 rag：uv sync --with rag）
 uv run playwright run-server --port 39211  # 渲染服务——必须先于 bot 启动
 nb run                                     # 启动 bot
-pytest tests/chat/                         # 单测门：只有 tests/chat/ 是维护范围
+pytest tests/chat/ --continue-on-collection-errors  # 单测门：只有 tests/chat/ 是维护范围
 env PYTHONPATH=. uv run python tests/chat/<smoke>.py   # 冒烟脚本（须从仓库根运行）
 ruff check kanade_bot/ && ruff format <改动文件>        # lint/format
 ```
 
-- `uv run` 会自动重锁 `uv.lock`（版本漂移）——测试后 `git checkout -- uv.lock`
+- `uv run` 会自动重锁 `uv.lock`（版本漂移）——测试后 `git checkout -- uv.lock`；
+  直接用 `.venv/bin/pytest` 可避免触发重锁
 - 冒烟脚本自带 `asyncio.run` main（项目**无 pytest-asyncio**），不能直接 pytest 跑；
   `proactive_smoke_test` / `smoke_forward_tool_test` 已在 `tests/chat/conftest.py`
-  的 collect_ignore 排除，其余 smoke 脚本的 pytest 收集错误为已知预存问题
+  的 collect_ignore 排除
+- **`--continue-on-collection-errors` 不能省**：全目录收集时 `smoke_input_build_test` /
+  `smoke_reply_image_test` / `test_pai_agent` 会报 `Plugin already exists:
+  model_updater`，不带该参数整轮直接 Interrupted，一个用例都不会跑。这三个收集
+  错误与 `autoreply_smoke_test.py` 的失败都是已知预存问题；除此之外应全部通过，
+  以此作为“改动前基线”
 - `tests/chat_legacy/`、部分 `tests/` 顶层脚本存在**预存**收集错误/失败，与你的改动
-  无关时不必修复；判断标准：改动前先跑一遍留基线
+  无关时不必修复
 
 ## 仓库结构
 
@@ -65,17 +72,18 @@ tests/chat/                # 真测试；tests/chat_legacy/ 为旧实验不维�
 ```
 plugins/chat/
 ├── matcher.py        # 全部 matcher 集中定义（用户约定：不按域拆）
-├── handler/          # chat_flow(被动编排) / session_cmds / task_cmds / ban / proactive / meme_cmds
+├── handler/          # chat_flow(被动编排) / session(会话命令) / task(定时任务) / ban / proactive / meme
 ├── config/           # 按域拆分，__init__ 汇总导出（from ..config import cfg）
 ├── memes/            # 表情包语义检索（index/embedding/tagging）
 ├── deliver.py        # 分段投递（markdown 图片/表情包/代码块/合并转发）
 └── agent/
-    ├── manager.py / deps.py / prompt.py / vision.py / memory.py / schedule.py
-    ├── session/      # runtime(ChatSession) / input_build / stats
-    ├── history/      # store / gate_store / conv_db / blobs / compaction / budget
-    ├── sandbox/      # hostenv / workspace / session / manager
-    ├── tools/        # build_tools / media / messaging / memory / env / scheduling / common
-    └── proactive/    # runtime / executor / gate / gate_history / windows / debounce
+    ├── manager.py    # Agent 装配与会话管理入口（ChatSessionManager）；
+    │                 #   prompt / vision / memory / schedule 等同级模块
+    ├── session/      # ChatSession 运行时（runtime.py）与用户消息分段构建
+    ├── history/      # 会话历史的存储、压缩与预算（改前读 COMPACTION / SESSION_STORE 设计）
+    ├── sandbox/      # mirage + sandlock 沙箱（改前读 SANDBOX_DESIGN）
+    ├── tools/        # 宿主工具集（入口 tools/__init__.py 的 build_tools）
+    └── proactive/    # 主动回复（改前读 PROACTIVE_DESIGN）
 ```
 
 消息主链路：`matcher(chat) → handler/chat_flow → ChatSessionManager.get_session(sid)
@@ -119,7 +127,8 @@ finally 轮末压缩 + 落库（`persist_run`）。
 
 ## 测试套路
 
-- **pytest 门 = `tests/chat/`**；冒烟脚本从仓库根直接运行（`env PYTHONPATH=.
+- **pytest 门 = `tests/chat/`**（全目录跑须带 `--continue-on-collection-errors`，
+  原因见“常用命令”）；冒烟脚本从仓库根直接运行（`env PYTHONPATH=.
   uv run python tests/chat/xxx.py` 或 `python -m tests.chat.xxx`）
 - 需要完整插件链的测试复用 bot.py 四步：`load_configs` → `init_nonebot` →
   `register_adapters_and_load_plugins` → `patch_foreign_plugins`；**不能**直接
@@ -135,39 +144,62 @@ finally 轮末压缩 + 落库（`persist_run`）。
 
 ## 配置与 Schema
 
-- `config.yaml`（基础）+ `config-{环境}.yaml`（覆盖/密钥，gitignore）经 anyconfig
-  深合并；仍支持 .env DotEnv 方式；`localstore_use_cwd: true` → cache/、data/ 落
-  仓库根相对路径
+- 配置加载与环境覆盖详见 README「配置」。要点：`config.yaml`（基础）+
+  `config-{环境}.yaml`（覆盖/密钥，gitignore）深合并；`localstore_use_cwd: true` →
+  cache/、data/ 落仓库根相对路径
 - 插件运行时配置（chat_configs.json / crystal_config.json 等）在 `config/` 各子目录
-- 新增配置字段后重新生成 schema 获得编辑器补全：
-  `GENERATE_SCHEMAS=true uv run python -c "import bot; from pathlib import Path;
-  env,cfg=bot.load_configs(Path(bot.__file__).parent); bot.init_nonebot(env=env,**cfg);
-  bot.register_adapters_and_load_plugins();
-  bot.register_other_configs_and_generate_schema()"`（勿调 nonebot.run()；生成完
-  改回 false）
+- 新增配置字段后重新生成 schema 获得编辑器补全。开关是配置键 `generate_schemas`
+  （`config.yaml` 默认 false，没有对应的环境变量）；在 `init_nonebot` 前覆盖它，
+  不必改配置文件：
+  `uv run python -c "import bot; from pathlib import Path;
+  env,cfg=bot.load_configs(Path(bot.__file__).parent); cfg['generate_schemas']=True;
+  bot.init_nonebot(env=env,**cfg); bot.register_adapters_and_load_plugins();
+  bot.register_other_configs_and_generate_schema()"`（勿调 nonebot.run()）
 
 ## 代码风格
 
 - ruff：`line-length = 100`；lint 只 ignore `B008 / RUF012 / BLE001`，其余默认集；
   全仓 `ruff check kanade_bot/` 零错误是基线，新代码随手 `ruff format` 改动文件
-- Python 3.13+ 语法可用；依赖变更走 `uv add/remove`（注意 `pydantic-ai-slim[mcp]`
-  **不含** openai extra，删除时别连带删掉）
+- Python 3.13+ 语法可用；依赖变更走 `uv add/remove`。`pydantic-ai-slim` 要保留
+  `mcp,openai` 两个 extra（`OpenAIChatModel` / `OpenAIProvider` 与 MCP 工具集分别
+  依赖它们），增删依赖时别弄丢
+
+## 提交与部署
+
+- **推送到 `main` 约等于上线**：GitHub watchdog（`scripts/github_watchdog.py`）每 30s
+  轮询 `main`，发现新提交就停服 → `git pull --ff-only` → `uv sync && nb run`。
+  未经用户明确确认不要 push，提交前先过下面的自检清单
+- 生产为独立副本，仓库内配置/文档改动需同步（gitignore 的配置文件不随 pull 同步）
+- 提交信息格式：`type(scope): :gitmoji: 中文摘要`，如
+  `feat(tool): :sparkles: 橘鸦AI早报`、`fix(fun): :bug: …`、`docs: :memo: …`。
+  type 用 conventional commits 集合；scope 用插件名（`chat` / `tool` / `fun` /
+  `crystal` / `tts` …，清单见 `.vscode/settings.json` 的 `conventionalCommits.scopes`），
+  不属于单个插件的改动省略 scope
+- 架构改动后回写 `docs/agent_design/` 对应设计文档——它们是权威文档，过期即误导
+
+## 安全边界
+
+- `config-{环境}.yaml` 按 README 约定存放密钥/Token：不要打印，不要写进提交、
+  文档或日志
+- `data/`、`cache/` 是运行时数据（会话库即用户聊天记录）：调试时只看结构，不要把
+  对话内容复制到提交、文档或对外输出
+- 生成物不手改：`schemas/*.json`（用「配置与 Schema」里的命令重新生成）、
+  `uv.lock`（由 uv 维护）
 
 ## 运维/部署事实
 
-- 图片渲染：htmlrender 0.8+ 连接**独立** playwright server（同 venv、先启动）；
-  bot 退出只断连不关浏览器
-- GitHub watchdog（`scripts.github_watchdog.py`）轮询提交自动 `git pull --ff-only`
-  并重启——生产为独立副本，仓库内配置/文档改动需同步
-- 沙箱依赖 sandlock（要求 Landlock ABI v6 / Linux 6.12+；低版本自动降级仅削弱
-  防进程逃逸，文件系统隔离仍可用）；mirage-ai 现行 0.1.0
-- 沙箱默认关闭（`sandbox.enabled: true` 开启）
+- 图片渲染：htmlrender 0.8+ 连接**独立** playwright server（详见 README
+  「Playwright 渲染服务」）；bot 退出只断连不关浏览器
+- 沙箱依赖 sandlock，默认关闭（`sandbox.enabled: true` 开启）；内核要求与降级
+  机制见 README「沙箱」
 
 ## 改动自检清单
 
 1. `ruff check kanade_bot/`（零新增）
-2. `pytest tests/chat/`（对比改动前基线）
+2. `pytest tests/chat/ --continue-on-collection-errors`（除已知预存问题外全过，
+   见「常用命令」）
 3. 涉及 chat 流程/投递/压缩：跑对应冒烟脚本
 4. 涉及配置字段：重新生成 schema + 同步 config-example.yaml
 5. `grep` 被重命名/移除的旧符号确认无残留 import
 6. 提交前 `git checkout -- uv.lock`（若只是跑过测试）
+7. 架构改动：回写 `docs/agent_design/` 对应文档
