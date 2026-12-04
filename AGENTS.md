@@ -163,6 +163,11 @@ finally 轮末压缩 + 落库（`persist_run`）。
 - Python 3.13+ 语法可用；依赖变更走 `uv add/remove`。`pydantic-ai-slim` 要保留
   `mcp,openai` 两个 extra（`OpenAIChatModel` / `OpenAIProvider` 与 MCP 工具集分别
   依赖它们），增删依赖时别弄丢
+- `pydantic-ai-harness` 与 `pydantic-ai-slim` 成对升级：harness 精确依赖同版本的
+  `pydantic-ai-slim`，用 `uv add "pydantic-ai-harness>=X" "pydantic-ai-slim[mcp,openai]>=Y"`
+  一起提下限，不要接受 `uv run` 留下的整份漂移 lock。harness 的压缩行为随小版本变
+  （0.78 起摘要分块、并直接读取摘要设置的 `max_tokens`），升级后跑 `tests/chat` 与
+  沙箱端到端，再上线观察一次真实摘要
 
 ## 提交与部署
 
@@ -192,6 +197,10 @@ finally 轮末压缩 + 落库（`persist_run`）。
   「Playwright 渲染服务」）；bot 退出只断连不关浏览器
 - 沙箱依赖 sandlock，默认关闭（`sandbox.enabled: true` 开启）；内核要求与降级
   机制见 README「沙箱」
+- 换提供方/模型时先确认上下文窗口可解析：`/models` 不可用的端点必须在模型配置里显式写 `context_window` / `max_output_tokens`；启动日志
+  出现「上下文窗口无法解析」告警即未固化（轮末压缩跳过、阈值回退 200k）
+- 摘要 marks 被清空后的回填工具：`scripts/restore_compaction_marks.py`（默认预演，
+  `--apply` 才写库；详见 `docs/agent_design/COMPACTION_DESIGN.md` §10）
 
 ## 改动自检清单
 

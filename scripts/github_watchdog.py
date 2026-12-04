@@ -19,7 +19,7 @@ ROOT_DIR = Path(__file__).parent.parent
 class ScopedConfig(BaseModel):
     """Watchdog 配置模型，用于描述服务启动所需的环境参数。"""
 
-    github_repo: str = "njdldkl666699/kanade-bot"
+    github_repo: str = "Kanade-Bot/kanade-bot"
     """GitHub 仓库，格式为 owner/repo"""
     github_branch: str = "main"
     """GitHub 分支名称"""
@@ -131,7 +131,11 @@ class GitHubClient:
             response = await self._client.get(url)
             response.raise_for_status()
         except HTTPStatusError as exc:
-            logger.warning("GitHub API 返回错误状态码：{}", exc.response.status_code)
+            logger.warning(
+                "GitHub API 返回错误状态码：{}，响应内容：{}",
+                exc.response.status_code,
+                exc.response.text,
+            )
             return None
         except RequestError as exc:
             logger.warning("请求 GitHub API 失败：{}", exc)

@@ -199,6 +199,37 @@ def _summary_prompt_template(params: CompactionConfig) -> str | None:
     return template
 
 
+SUMMARY_OUTPUT_RESERVE_TOKENS = 16_384
+"""未配置输出上限时，摘要请求为输出预留的 token 数
+
+pydantic-ai-harness ≥ 0.78 按请求的 `max_tokens` 设置切分摘要输入
+（`_summary_input_budget`：窗口 − `max_tokens` − 指令），这里只是它切分时
+假定的预留值；真正发出的 `max_tokens` 仍由请求时的解析结果决定。
+"""
+
+
+class _ResolvableModelSettings(dict[str, Any]):
+    """既是静态 `ModelSettings`、又可按请求解析的摘要请求设置
+
+    pydantic-ai 的 `Agent(model_settings=...)` 接受可调用对象，逐请求返回最终
+    设置；pydantic-ai-harness ≥ 0.78 另把同一字段当普通设置读取 `max_tokens`
+    （`_summary_input_budget`，直接 `.get()`）。纯函数在后一种用法上抛
+    `AttributeError`——窗口已固化时每次摘要必炸——故用 dict 子类同时满足两者：
+    字典内容是「预留口径」的静态设置，调用结果才是真正发出的设置。
+    """
+
+    def __init__(
+        self,
+        static: ModelSettings,
+        resolve: Callable[[RunContext[Any]], ModelSettings],
+    ) -> None:
+        super().__init__(static)
+        self._resolve = resolve
+
+    def __call__(self, ctx: RunContext[Any]) -> ModelSettings:
+        return self._resolve(ctx)
+
+
 def summary_model_settings(
     params: CompactionConfig,
     base: ModelSettings | None,
@@ -209,6 +240,12 @@ def summary_model_settings(
     window = params.context_window
     if window is None or (base is None and output_upper_tokens is None):
         return settings or None
+
+    # 分块摘要切分输入时假定的输出预留。未配置输出上限时不能缺省：harness 的
+    # 兜底预留（8,192）低于请求时的安全余量，满块输入会被下面的解析器拒绝
+    settings["max_tokens"] = output_upper_tokens or (
+        context_safety_margin(window) + SUMMARY_OUTPUT_RESERVE_TOKENS
+    )
 
     def resolve(ctx: RunContext[Any]) -> ModelSettings:
         resolved = ModelSettings(settings)
@@ -222,7 +259,7 @@ def summary_model_settings(
         resolved["max_tokens"] = min(output_upper_tokens or available, available)
         return resolved
 
-    return resolve
+    return _ResolvableModelSettings(settings, resolve)
 
 
 def build_summary(

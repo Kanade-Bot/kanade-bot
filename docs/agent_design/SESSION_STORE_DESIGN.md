@@ -125,10 +125,16 @@ segment 永不参与决策，保持占位形态（甚至不加载）是安全的
 - `persist_run`：run 结束后补写压缩前消息 → 记 mark（`up_to_seq` = 补写后行数-1）→ 追加压缩后尾部消息
 - `restore`：按 `up_to_seq` 分段重放/替换并拼回尾部，重建结果与最后一次请求发送的内容一致
 - 对齐使用内容级公共前缀（`repair_messages` 可能改写历史，位置切片会错位）
-- 参数漂移：**幸存**（剪枝后参与重放的）marks 指纹与当前参数不一致时，丢弃旧 marks
+- 参数漂移：**幸存**（剪枝后参与重放的）marks 指纹相对当前参数构成漂移
+  （`fingerprint_drifted`）时，丢弃旧 marks
   并按新参数从全量重放。指纹仅覆盖重放相关字段（`trigger_fraction`/`keep_pairs`/
   `context_window`，见 `REPLAY_RELEVANT_FIELDS`），生成期字段变更或 schema 演进不触发漂移；
   被支配 marks 的指纹不参与判定（v2.1，见 §4）
+- **窗口未知不构成漂移**（2026-12-04）：`context_window` 任一侧为 `None`（解析失败——
+  提供方不开放 `/models`、genai-prices 无此模型）时该字段不参与判定。窗口 `None` 是
+  诊断信息缺失而非「换了窗口」的配置决定，判漂移只会让全部会话的全量历史复活；
+  大会话的摘要请求超窗后再也压不回去（COMPACTION_DESIGN §10）。窗口两侧都已知
+  且不同、或其它重放字段不同，才是漂移
 
 ## 7. 实测数据
 

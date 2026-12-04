@@ -106,6 +106,7 @@ from pydantic_ai.messages import (
     repair_messages,
 )
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.usage import RequestUsage, UsageLimits
 from pydantic_ai_harness.compaction import (
     compact_now,
@@ -236,7 +237,8 @@ class RequestBudgetTest(unittest.IsolatedAsyncioTestCase):
             received.append(info.model_settings.get("max_tokens") if info.model_settings else None)
             return resp_text("summary")
 
-        model = FunctionModel(answer)
+        # 模型窗口已知：harness ≥0.78 据此计算分块预算，并读取摘要设置的 max_tokens
+        model = FunctionModel(answer, profile=ModelProfile(context_window=30_000))
         params = CompactionParams(
             context_window=30_000,
             summary_keep_messages=1,
@@ -255,6 +257,134 @@ class RequestBudgetTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(received), 1)
         self.assertGreaterEqual(received[0], compaction_mod.MIN_OUTPUT_TOKENS)
         self.assertLess(received[0], 25_000)
+
+
+class SummaryModelSettingsCompatTest(unittest.IsolatedAsyncioTestCase):
+    """摘要请求设置须同时满足 pydantic-ai（可调用、逐请求解析）与 harness 的静态读取
+
+    harness ≥0.78 用摘要设置的 `max_tokens` 计算分块摘要的输入预算（直接
+    `.get()`）。窗口已固化时该设置是可调用对象，纯函数在这一步抛
+    `AttributeError`，每次摘要必炸（2026-12-04 排查换提供方事故时发现）。
+    测试模型必须带已知窗口才会走到这条路径。
+    """
+
+    def test_settings_are_callable_mapping_with_reserve(self):
+        params = CompactionParams(context_window=200_000)
+
+        bounded = compaction_mod.summary_model_settings(params, {"max_tokens": 393_216}, 393_216)
+        assert bounded is not None
+        self.assertTrue(callable(bounded))
+        self.assertEqual(bounded.get("max_tokens"), 393_216)
+
+        unbounded = compaction_mod.summary_model_settings(params, {"extra_body": {"x": 1}}, None)
+        assert unbounded is not None
+        self.assertEqual(
+            unbounded.get("max_tokens"),
+            compaction_mod.context_safety_margin(200_000)
+            + compaction_mod.SUMMARY_OUTPUT_RESERVE_TOKENS,
+            "未配置输出上限时预留须盖过请求时的安全余量，否则满块输入会被解析器拒绝",
+        )
+
+    async def test_oversize_history_summarized_in_chunks(self):
+        """超长历史（全量复活后压不回去的事故形态）分多块摘要，每块都留足输出"""
+        received: list[int | None] = []
+
+        def answer(_messages, info):
+            received.append(info.model_settings.get("max_tokens") if info.model_settings else None)
+            return resp_text("summary")
+
+        params = CompactionParams(
+            context_window=200_000, summary_keep_messages=2, summary_keep_user_messages=False
+        )
+        model = FunctionModel(answer, profile=ModelProfile(context_window=200_000))
+        out = await compact_now(
+            compaction_mod.build_summary(params, model_settings={"extra_body": {"x": 1}}),
+            make_history(2400),  # 转录约 40 万 tokens，需 3 块以上才能摘完
+            model=model,
+        )
+
+        self.assertGreaterEqual(len(received), 2, "超长历史应分多块摘要")
+        self.assertTrue(
+            all(m is not None and m >= compaction_mod.MIN_OUTPUT_TOKENS for m in received),
+            received,
+        )
+        self.assertEqual(compaction_mod.extract_summary(out), "summary")
+
+
+class FingerprintDriftTest(unittest.IsolatedAsyncioTestCase):
+    """参数漂移判定：上下文窗口任一侧未知不构成漂移
+
+    2026-12-04 生产事故：换到不开放 `/models` 的提供方后窗口解析失败
+    （`context_window=None`），旧 marks 的指纹带 1M 窗口 → 判漂移 → 全部摘要
+    被丢弃、全量原始历史复活，大会话的摘要请求超出模型窗口后再也压不回去。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = Path(self.tmp.name) / "sessions"
+
+    async def _store_summary_mark(self, params: CompactionParams, snapshot: list[ModelMessage]):
+        # 6 组工具调用对：多于 ClearToolResults 默认保留的 3 组，漂移重放才有实际清理
+        store = SessionStore(self.db)
+        await store.append("c1", make_history(6))
+        await store.add_compaction_mark(
+            "c1",
+            compaction_mod.CompactionMark(
+                strategy="summarizing",
+                params=params.model_dump(),
+                result=ModelMessagesTypeAdapter.dump_json(snapshot),
+                fingerprint=params.fingerprint(),
+                applied_at=0.0,
+            ),
+        )
+
+    def test_unknown_window_on_either_side_is_not_drift(self):
+        pinned = CompactionParams(context_window=1_048_576).fingerprint()
+        unknown = CompactionParams(context_window=None).fingerprint()
+        self.assertNotEqual(pinned, unknown, "指纹本身仍区分窗口（restore 缓存键依赖它）")
+        self.assertFalse(compaction_mod.fingerprint_drifted(pinned, unknown))
+        self.assertFalse(compaction_mod.fingerprint_drifted(unknown, pinned))
+
+    def test_known_window_change_or_other_field_change_is_drift(self):
+        pinned = CompactionParams(context_window=1_048_576).fingerprint()
+        drifted = compaction_mod.fingerprint_drifted
+        self.assertTrue(drifted(pinned, CompactionParams(context_window=200_000).fingerprint()))
+        self.assertTrue(
+            drifted(pinned, CompactionParams(keep_pairs=1, context_window=None).fingerprint())
+        )
+        self.assertTrue(drifted(pinned, "not-json"), "非预期格式按漂移处理")
+
+    async def test_restore_keeps_summary_when_window_unknown(self):
+        """窗口解析失败不应丢弃健康摘要、复活全量历史"""
+        snapshot = [ModelRequest(parts=[UserPromptPart(content="摘要")])]
+        await self._store_summary_mark(CompactionParams(context_window=1_048_576), snapshot)
+
+        reborn = SessionStore(self.db)
+        restored = await reborn.restore("c1", params=CompactionParams(context_window=None))
+
+        self.assertEqual(fp(restored), fp(snapshot))
+        marks = await reborn.load_compaction_marks("c1")
+        self.assertEqual([m.strategy for m in marks], ["summarizing"], "摘要 mark 必须原样保留")
+
+    async def test_restore_replays_after_real_window_change(self):
+        """窗口两侧都已知且不同才是漂移：丢弃旧 marks，按新参数全量重放"""
+        snapshot = [ModelRequest(parts=[UserPromptPart(content="摘要")])]
+        await self._store_summary_mark(CompactionParams(context_window=1_048_576), snapshot)
+        new_params = CompactionParams(context_window=200_000)
+
+        reborn = SessionStore(self.db)
+        restored = await reborn.restore("c1", params=new_params)
+
+        history = await reborn.load("c1")
+        expected = await compaction_mod.apply_strategy(
+            history, compaction_mod.build_clear_mark(new_params)
+        )
+        self.assertEqual(fp(restored), fp(expected))
+        marks = await reborn.load_compaction_marks("c1")
+        self.assertEqual(
+            [m.strategy for m in marks], ["clear_tool_results"], "漂移重放有实际效果时应落新 mark"
+        )
 
 
 CLEARED = "[tool result cleared]"

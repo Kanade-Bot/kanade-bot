@@ -55,7 +55,9 @@ def gate_context_window() -> int | None:
     """
     global _gate_context_window, _gate_context_window_resolved
     if not _gate_context_window_resolved:
-        _gate_context_window = resolve_model_context_window(effective_gate_config())
+        _gate_context_window = resolve_model_context_window(
+            effective_gate_config(), label="决策模型"
+        )
         _gate_context_window_resolved = True
     return _gate_context_window
 

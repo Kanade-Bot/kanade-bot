@@ -27,6 +27,11 @@ deepseek-official: &deepseek-official
   provider: *deepseek
   reasoning_effort: high
   vision: true
+  # 上下文窗口与最大输出默认从提供商的 /models 自动获取。
+  # 端点不开放模型列表时必须显式配置，否则窗口按未知处理：
+  # 轮末压缩跳过、应急阀阈值回退 200k（启动日志有告警）
+  # context_window: 1048576
+  # max_output_tokens: 393216
 
 sensenova-6-8-flash-lite: &sensenova-6-8-flash-lite
   model: sensenova-6.8-flash-lite

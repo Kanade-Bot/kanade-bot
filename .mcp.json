@@ -1,8 +1,12 @@
 {
-	"mcpServers": {
-		"Mirage": {
-			"type": "http",
-			"url": "https://docs.mirage.strukto.ai/mcp"
-		}
-	}
+  "mcpServers": {
+    "Mirage": {
+      "type": "http",
+      "url": "https://docs.mirage.strukto.ai/mcp"
+    },
+    "60s API - API 文档": {
+      "command": "npx",
+      "args": ["-y", "apifox-mcp-server@latest", "--site-id=5433871"]
+    }
+  }
 }

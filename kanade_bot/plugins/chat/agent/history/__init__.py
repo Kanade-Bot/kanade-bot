@@ -18,6 +18,7 @@ from .budget import (
     estimate_user_content_bytes,
 )
 from .compaction import (
+    SUMMARY_OUTPUT_RESERVE_TOKENS,
     CompactionEvent,
     CompactionMark,
     RecordingCompaction,
@@ -39,12 +40,13 @@ from .compaction import (
 )
 from .conv_db import ConvDBRegistry
 from .gate_store import GateHistorySnapshot, GateStore
-from .store import SessionStore, prune_dominated_marks
+from .store import SessionStore, fingerprint_drifted, prune_dominated_marks
 
 __all__ = [
     "BLOB_REF_PREFIX",
     "IMAGE_TOKEN_ESTIMATE",
     "MIN_OUTPUT_TOKENS",
+    "SUMMARY_OUTPUT_RESERVE_TOKENS",
     "BlobWrite",
     "CompactionEvent",
     "CompactionMark",
@@ -74,6 +76,7 @@ __all__ = [
     "estimate_user_content_bytes",
     "externalize_messages",
     "extract_summary",
+    "fingerprint_drifted",
     "persist_run",
     "prune_dominated_marks",
     "rehydrate_messages",

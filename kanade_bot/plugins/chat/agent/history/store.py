@@ -208,7 +208,8 @@ class SessionStore:
 
         `params` 为当前压缩参数；与幸存 marks 指纹不一致（重放相关参数
         漂移）时，丢弃旧 marks 并按新参数从全量重放，重放有实际效果时
-        落一条覆盖全量的新 mark，保证后续恢复状态稳定。
+        落一条覆盖全量的新 mark，保证后续恢复状态稳定。上下文窗口任一
+        侧未知（`None`）不构成漂移，见 `fingerprint_drifted`。
 
         结果缓存为占位形态：命中后只需还原 blobs（LRU 兜底），写路径
         自动失效缓存。
@@ -226,7 +227,9 @@ class SessionStore:
             final = await self.load(conv_id)
             if not final:
                 return final
-        elif params is not None and any(m.fingerprint != params.fingerprint() for m in marks):
+        elif params is not None and any(
+            fingerprint_drifted(m.fingerprint, params.fingerprint()) for m in marks
+        ):
             final = await self._restore_after_drift(conv_id, params)
         else:
             try:
@@ -384,6 +387,33 @@ class _LegacyLayoutError(RuntimeError):
 
     restore 捕获后回退 v2 保守全量重放（`SessionStore._replay_full`）。
     """
+
+
+def fingerprint_drifted(stored: str, current: str) -> bool:
+    """幸存 mark 的参数指纹相对当前参数是否构成漂移
+
+    指纹是 `REPLAY_RELEVANT_FIELDS` 的 JSON；逐字段比较，但**上下文窗口
+    任一侧未知（`None`）时窗口字段不参与判定**。窗口 `None` 表示「解析
+    失败」（提供方不开放 `/models`、genai-prices 无此模型），不是「换了
+    窗口」的配置决定：此时丢弃 marks 只会让全部会话的全量原始历史复活，
+    大会话的摘要请求超出模型窗口后再也压不回去（2026-12-04 换提供方事故）。
+    窗口两侧都已知且不同、或其它重放字段不同，才是真正的漂移。
+
+    非预期格式（无法解析为 JSON 对象）按漂移处理，与旧的整串比较一致。
+    """
+    if stored == current:
+        return False
+    try:
+        stored_fields = json.loads(stored)
+        current_fields = json.loads(current)
+    except ValueError:
+        return True
+    if not isinstance(stored_fields, dict) or not isinstance(current_fields, dict):
+        return True
+    if stored_fields.get("context_window") is None or current_fields.get("context_window") is None:
+        stored_fields.pop("context_window", None)
+        current_fields.pop("context_window", None)
+    return stored_fields != current_fields
 
 
 def prune_dominated_marks(marks: Sequence[CompactionMark]) -> list[CompactionMark]:

@@ -48,9 +48,10 @@ class ChatSessionManager:
         """记忆存储"""
 
         self.compaction_params = cfg.compaction
-        # 窗口未显式配置时解析并固化；固化值进入 mark 指纹，跨进程漂移可检测
+        # 窗口未显式配置时解析并固化；固化值进入 mark 指纹，跨进程漂移可检测。
+        # 解析失败会告警：窗口未知时轮末压缩跳过、应急阀回退 200k
         if self.compaction_params.context_window is None and (
-            window := resolve_model_context_window(cfg.agent)
+            window := resolve_model_context_window(cfg.agent, label="主模型")
         ):
             self.compaction_params = self.compaction_params.model_copy(
                 update={"context_window": window}

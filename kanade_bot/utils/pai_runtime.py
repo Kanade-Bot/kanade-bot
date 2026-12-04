@@ -8,6 +8,7 @@ import os
 from collections.abc import Sequence
 
 import httpx
+from nonebot import logger
 from openai import AsyncOpenAI
 from pydantic_ai import (
     Agent,
@@ -21,7 +22,7 @@ from pydantic_ai import (
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.profiles.openai import OpenAIModelProfile
 from pydantic_ai.providers.openai import OpenAIProvider
-from pydantic_ai_harness.compaction import resolve_context_window
+from pydantic_ai_harness.compaction import DEFAULT_CONTEXT_WINDOW, resolve_context_window
 
 from kanade_bot.utils.schema import BaseAgentConfig, ProviderConfig
 
@@ -144,23 +145,34 @@ def _fetch_model_metadata(provider: ProviderConfig, model: str) -> tuple[int | N
         api_key = provider.api_key or os.environ.get("OPENAI_API_KEY")
         headers = {"Authorization": f"Bearer {api_key}", **(provider.headers or {})}
         url = f"{provider.base_url.rstrip('/')}/models"
+        failure: str | None = None
         try:
             resp = httpx.get(url, headers=headers, timeout=MODELS_FETCH_TIMEOUT)
             resp.raise_for_status()
             metadata = _extract_model_metadata(resp.json(), model)
-        except Exception:  # noqa: S110
-            pass
+        except httpx.HTTPStatusError as e:
+            failure = f"HTTP {e.response.status_code}"
+        except Exception as e:
+            failure = f"{type(e).__name__}: {e}"
+        if failure is not None:
+            # 失败结果同样缓存，故每个 (端点, 模型) 只告警一次。
+            logger.warning(
+                f"模型元数据获取失败，{model} 的上下文窗口 / 最大输出按未知处理："
+                f"GET {url} → {failure}"
+            )
     _models_metadata_cache[key] = metadata
     return metadata
 
 
-def resolve_model_context_window(config: BaseAgentConfig) -> int | None:
+def resolve_model_context_window(config: BaseAgentConfig, *, label: str = "模型") -> int | None:
     """解析模型实际生效的上下文窗口：显式配置 > /models 元数据 > genai-prices
 
     与压缩能力的每请求解析同源（优先 profile、再 registry），但**只解析一次**
     供调用方固化使用——避免 registry/网络状态随进程变化导致压缩阈值漂移。
     `_fetch_model_metadata` 失败不缓存，这里调用会多一次重试机会；
     仍拿不到时返回 None（调用方保持未固化状态，压缩能力自行回退）。
+
+    窗口未知的代价不止阈值回退，因此解析失败会告警（`label` 标明是哪个模型）。
     """
 
     if config.context_window:
@@ -170,7 +182,15 @@ def resolve_model_context_window(config: BaseAgentConfig) -> int | None:
     if provider is not None and (window := _fetch_model_metadata(provider, config.model)[0]):
         return window
 
-    return resolve_context_window(get_model(config))
+    resolved = resolve_context_window(get_model(config))
+    if resolved is None:
+        logger.warning(
+            f"{label}上下文窗口无法解析（显式配置、/models 元数据与 genai-prices 均未提供），"
+            f"model={config.model}。影响：轮末压缩跳过、应急阀阈值回退 "
+            f"{DEFAULT_CONTEXT_WINDOW} tokens、决策上下文护栏关闭、摘要无法分块。"
+            f"请为该模型显式配置 context_window"
+        )
+    return resolved
 
 
 def build_model_settings(config: BaseAgentConfig) -> ModelSettings:

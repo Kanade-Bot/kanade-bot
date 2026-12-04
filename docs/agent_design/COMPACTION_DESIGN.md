@@ -62,7 +62,8 @@ DB 保留全量原始消息，压缩以事件（mark）形式落库、恢复时�
 - 每次模型请求前重估输入 tokens，`可用输出 = window − 估算输入 − 安全余量`（余量 = max(8192, 5% window)），动态收缩 `max_tokens`——400 死区由此消除（曾以生产事故实证服务器约束是两者之和不超过窗口）。
 - 可用输出低于 `MIN_OUTPUT_TOKENS`（4096）时抛 `ContextBudgetError`，阻止必然越界的请求发出。
 - **消息列表字节预算**：`estimate_message_list_bytes` 按 OpenAI 兼容 body 估算消息列表的文本 UTF-8、图片 base64 与 JSON 开销（不含工具 schema，实测与真实 `_map_messages` 误差约 0.2%）；超过 `message_list_byte_budget` 时抛 `ContextBudgetError`，由轮末/请求前摘要压缩兜底。DeepSeek 视觉内联请求体硬限制为 48 MiB，生产默认预算 44 MiB。
-- 摘要请求同样经 `summary_model_settings` 继承主模型设置并预留输出预算，预算不足直接失败而非发出截断的摘要。
+- 摘要请求同样经 `summary_model_settings` 继承主模型设置并预留输出预算，预算不足直接失败而非发出截断的摘要。该设置是**既可读取又可调用**的 dict 子类（`_ResolvableModelSettings`）：pydantic-ai 逐请求调用它动态收缩 `max_tokens`；harness ≥0.78 另把它当普通设置读取 `max_tokens`，作为**分块摘要**的输入预算（窗口 − `max_tokens` − 指令：转录超窗时按工具配对边界切成多块，逐块增量更新同一份摘要）。未配置输出上限时预留「安全余量 + `SUMMARY_OUTPUT_RESERVE_TOKENS`（16,384）」——harness 的兜底预留（8,192）低于请求时的安全余量，满块输入会被解析器拒绝。纯函数形式的设置在 harness ≥0.78 读取 `max_tokens` 时抛 `AttributeError`，窗口一旦固化每次摘要必炸。
+- 分块摘要让全量复活的大会话能自愈，代价是多次大请求（本地副本演练：3998 条全量历史 3 次摘要请求压回 22 条）。用量口径：run 内（应急阀）触发的摘要并入本轮 usage，由触发者计费；请求前字节预算压缩与轮末压缩经 `compact_now` 使用独立的 usage，不计费。
 - 图片在进入模型输入/会话历史前由 `utils/image.compress_image` 缩放（长边 2048、JPEG q82）；动图与小图保持原样，压缩失败回退原图。
 
 ## 6. 压缩事件落库（persist_run）
@@ -78,8 +79,9 @@ DB 保留全量原始消息，压缩以事件（mark）形式落库、恢复时�
 
 窗口来源优先级：显式配置 `context_window` > `/models` 元数据缓存（重试，不失败缓存…见已知问题）> genai-prices > 回退 200k。manager 初始化时把解析结果 `model_copy` 进压缩参数：
 
-- 固化值进入 mark 指纹——跨进程的窗口漂移（如上游 profile 更新）可被检测为参数漂移，restore 自动丢弃旧 marks 全量重放；
-- `TieredCompaction` 不再每请求解析窗口（历史事故：解析在 run 内漂移导致阈值静默变化）。
+- 固化值进入 mark 指纹——窗口两侧都已知且不同时可被检测为参数漂移，restore 自动丢弃旧 marks 全量重放；窗口未知（`None`）不构成漂移（SESSION_STORE_DESIGN §6）；
+- `TieredCompaction` 不再每请求解析窗口（历史事故：解析在 run 内漂移导致阈值静默变化）；
+- 解析失败会告警（`pai_runtime.resolve_model_context_window`），不再静默：窗口未固化意味着轮末压缩跳过、应急阀阈值回退 200k、决策护栏关闭、摘要无法分块。提供方不开放 `/models` 时必须在模型配置里显式写 `context_window` 与 `max_output_tokens`。
 
 ## 8. 配置（CompactionConfig）
 
@@ -88,7 +90,7 @@ DB 保留全量原始消息，压缩以事件（mark）形式落库、恢复时�
 | `trigger_fraction` | 0.7 | 0.7 | 零成本档（删除思考）触发比例；摘要档启用时不参与 |
 | `keep_pairs` | 3 | 3 | 保留最近 N 组工具调用对；仅迁移重放消费（存量清理档 marks 与漂移全量重放），新压缩不使用 |
 | `min_clear_tokens` | None | 2000 | 零成本档（删除思考）回收收益下限（仅在线生效，重放忽略）；字段名自清理档沿用 |
-| `context_window` | None | None | 窗口覆盖值；None 时启动解析并固化 |
+| `context_window` | None | None | 窗口覆盖值；None 时取主模型配置的解析结果并固化。提供方 `/models` 不可用时须在模型配置里显式给出 |
 | `message_list_byte_budget` | 44 MiB | 44 MiB | 消息列表请求体字节预算；超限触发摘要压缩，压缩后仍超则本地拒绝；None 关闭 |
 | `summary_target_fraction` | None | 0.8 | 摘要档预算比例；None = 不启用摘要档 |
 | `summary_model` | None | null | 摘要模型；None 继承主模型 |
@@ -106,3 +108,5 @@ DB 保留全量原始消息，压缩以事件（mark）形式落库、恢复时�
 - `ContextBudgetError` 无专门捕获路径：用户侧表现为通用错误文案且本轮消息丢失（finally 轮末压缩会隐式自愈占用）。
 - 模型元数据获取失败会缓存 `(None, None)`，与「失败不缓存」的 docstring 相悖（存量问题）。
 - `summary_keep_user_messages` 保留的用户消息内嵌二进制时原样保留，成本随之（工具返回的图片走 `view_image` 的 tool 通道而非用户消息，清工具结果即自愈，不受此影响）。
+- 摘要 marks 被清空后的大会话只能靠分块摘要重新生成摘要：会话的全量原始历史超过模型窗口时（大会话被全量复活后），新摘要要用多次大请求换回来，且替代的是原有摘要链。手里有事故前的会话库副本时，用 `scripts/restore_compaction_marks.py` 回填被清空的 marks 更划算（消息行 append-only，旧 marks 对现行库依然成立；脚本默认预演，`--apply` 才写库并自动备份）。harness 0.77 及以前没有分块摘要，这种会话每一轮都以 `ContextBudgetError` 结束。
+
