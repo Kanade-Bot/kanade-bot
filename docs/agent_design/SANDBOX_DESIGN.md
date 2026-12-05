@@ -13,7 +13,7 @@ Agent 需要读写文件、执行命令（渲染 HTML、跑 Python 脚本、分�
 | [sandlock](https://github.com/multikernel/sandlock) CLI | 受限子进程的 OS 级边界 | Landlock（文件系统）+ seccomp（系统调用/网络）；每次执行 spawn 新 sandlock 进程 |
 | Pydantic AI `workspaces` | 工具协议 | ConsoleCapability 提供 shell/read/write/edit/grep/glob 等客户端工具，经 `get_workspace` 取后端 |
 
-不用 bubblewrap（实测沙箱内可读到 bot 的 `config.yaml` 含密钥）。mirage 依赖演进：早期 PyPI 0.0.7a2 相对 git main 有 3 个缺陷（cwd 不传、相对路径读写落根、sandlock 子进程 cwd 错误）而临时改用 git main；0.0.7 正式版已包含全部修复（2026-10-21 实测确认），依赖已切回 PyPI。2026-11-25 升级 0.1.0（machines release）：三处 API 改名（`mirage.runtime.sandlock`、`Workspace(machines=)`、`add_machine`）外行为兼容，沙箱测试 42 项全绿；差异实测见 repo 记忆 mirage-010-upgrade.md。
+不用 bubblewrap（实测沙箱内可读到 bot 的 `config.yaml` 含密钥）。mirage 依赖演进：早期 PyPI 0.0.7a2 相对 git main 有 3 个缺陷（cwd 不传、相对路径读写落根、sandlock 子进程 cwd 错误）而临时改用 git main；0.0.7 正式版已包含全部修复（2026-10-21 实测确认），依赖已切回 PyPI。2026-11-25 升级 0.1.0（machines release）：三处 API 改名（`mirage.runtime.sandlock`、`Workspace(machines=)`、`add_machine`）外行为兼容，沙箱测试 42 项全绿；行为差异见 §8。
 
 ## 2. 隔离模型
 

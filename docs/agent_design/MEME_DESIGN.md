@@ -4,7 +4,7 @@
 
 让模型像人一样"在合适的时机发合适的表情包"。旧协议是类别目录加模型点名：`chat_configs.json` 维护类别清单，模型输出 `{{类别名}}` 占位符，投递时在该类别目录内随机选图——检索粒度粗（类别而非单张）、清单需要人工维护、模型必须预知库存。
 
-新协议改为语义检索：每张表情包由视觉模型自动打标，标签拼接文本的向量即为该图的语义表示；模型输出 `{{表情: 自然语言描述}}` 占位符，投递时按描述向量检索最匹配的一张。模型无需预知库存，收录即生效。思路参考 StickerSelector（`cache/misc_not_plugin/StickerSelector`）的本地化实现，交互协议沿用项目原有的占位符风格。
+新协议改为语义检索：每张表情包由视觉模型自动打标，标签拼接文本的向量即为该图的语义表示；模型输出 `{{表情: 自然语言描述}}` 占位符，投递时按描述向量检索最匹配的一张。模型无需预知库存，收录即生效。思路参考 StickerSelector 的本地化实现，交互协议沿用项目原有的占位符风格。
 
 ## 数据模型与存储
 
@@ -33,7 +33,7 @@ json 中的每条记录包含 `id`（自增，供命令引用）、`file`、`tag
 
 打标始终失败时图片以 `needs_tag` 状态入库（保留人工补充标签，若有），不参与检索，事后用 `改标` 命令补标。
 
-存量迁移脚本 `scripts/migrate_memes`：遍历旧类别目录，逐图打标（旧类别描述并入标签，保留人工语义），写入新索引；`--dry-run` 仅打标预览，`--apply` 额外从 `chat_configs.json` 移除旧 `memes` 字段。旧类别目录保留作备份。
+存量迁移已完成，迁移脚本 `scripts/migrate_memes.py` 已删除（bd46773）。它当时遍历旧类别目录，逐图打标（旧类别描述并入标签，保留人工语义），写入新索引（`--dry-run` 仅打标预览，`--apply` 才落盘并从 `chat_configs.json` 移除旧 `memes` 字段）。旧类别目录保留作备份。
 
 ## 检索与发送
 
@@ -61,7 +61,7 @@ json 中的每条记录包含 `id`（自增，供命令引用）、`file`、`tag
 
 核心 `kanade_bot/plugins/chat/memes/index.py` 是纯逻辑模块：只依赖 numpy 与 openai，不依赖 nonebot。运行时由 `chat/memes/__init__.py` 在启动时按配置装配实例（`get_memes()` 获取，未启用返回 None），模型不符或行数不符时自动触发重建。
 
-由于 `chat/__init__.py` 的导入链依赖已初始化的 nonebot，独立脚本与测试无法直接按包名导入该模块；`scripts/migrate_memes.py` 与 `tests/chat/meme_index_test.py` 使用 `importlib` 按文件路径 spec 加载，并预注册 `sys.modules` 使后续导入命中缓存而不触发包初始化（与 `test_prompt_sections.py` 的做法一致）。
+由于 `chat/__init__.py` 的导入链依赖已初始化的 nonebot，独立脚本与测试无法直接按包名导入该模块；`tests/chat/meme_index_test.py` 使用 `importlib` 按文件路径 spec 加载，并预注册 `sys.modules` 使后续导入命中缓存而不触发包初始化（与 `test_prompt_sections.py` 的做法一致）。
 
 ## 配置
 

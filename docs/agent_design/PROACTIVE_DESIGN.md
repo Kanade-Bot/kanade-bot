@@ -3,7 +3,7 @@
 > 2026-10 设计，2026-10-26 实现落地，2026-10-27 增补每日清空与主动回复防重判，
 > 2026-11-10 增补被动触发补记与调度重置、判回未发出补记与上下文护栏（决策模型窗口比例）
 > （本文档与代码实现现状保持一致）。参考 MaiBot 触发调度
-> （见 `cache/misc_not_plugin/MaiBot触发调度设计要点.md`）的防抖与时段思想，但不照搬其
+> 的防抖与时段思想，但不照搬其
 > Planner（发消息即工具）架构——本项目在主 Agent **之前**加一个轻量 LLM 决策节点。
 
 ## 0. 净室声明与实现原则
@@ -187,7 +187,7 @@ time_windows:
 
 概率闸按批次独立抽签，活跃群批次频繁但连续未抽中的概率随批次指数增长（0.7⁵ ≈ 0.17），
 话题轮转快时等抽中已然过时——群越活跃反而越沉默。补一条**消息量驱动**的触发通道
-（`buffer_gate_threshold`，默认 15，0 = 关闭）：
+（`buffer_gate_threshold`，默认 16，0 = 关闭）：
 
 - **触发**：`new_messages`（自上次判定以来的新增群消息数）在 `on_group_message` 中
   达到阈值的整数倍（n、2n、3n…，每条消息 +1 故倍数精确经过）时，取消挂起的防抖
@@ -292,7 +292,7 @@ pydantic-ai 实现：决策 Agent 每轮以 `message_history=决策消息历史`
 
 ### 持久化（session store 决策历史表）
 
-决策消息历史持久化到 per-session SQLite（与主历史同库，`history/store.py` 新表），**重启不再 miss**：
+决策消息历史持久化到 per-session SQLite（与主历史同库，表定义在 `history/gate_store.py`），**重启不再 miss**：
 
 ```sql
 CREATE TABLE gate_messages (
@@ -475,9 +475,9 @@ SUPERUSER）：清空当前会话的决策消息历史——DB `gate_messages` �
 | 决策运行中 bot 被重启 | 决策消息历史从 DB 恢复**当日上下文**（每日清空边界，见 §4），当日内前缀缓存跨重启命中；防抖/退避/统计计数器为内存态，从零开始 |
 | 会话重置（`重置会话`） | 决策历史表与元信息 kv（`gate_messages` / `gate_state`）随主历史 `store.clear` 一并清空 |
 
-循环依赖注意：`proactive` 对 manager/chat 的引用一律函数内延迟导入，模块级依赖只含
-debounce/reply_gate/config；`session.py` 经回调属性挂钩（`on_buffer_consumed`）解耦，
-不反向依赖主动回复模块。
+依赖方向：`handler` → `proactive` → `manager` / `prompt` / `deliver`，均为模块级导入且无环
+（`manager` 与 `agent/session` 不导入 proactive）；`agent/session/runtime.py` 经回调属性
+`on_buffer_consumed` 与主动回复解耦，不反向依赖该模块。
 
 ## 8. 配置结构
 
@@ -504,7 +504,7 @@ class ProactiveConfig(AttrDocModel):
     backoff_cap: float = 1800.0  # 退避上限秒
     gate_timeout: float = 30.0  # 决策调用超时（秒）
     buffer_gate_threshold: int = (
-        15  # 待判定消息量阈值：新增达 n、2n、3n… 条时额外尝试一次决策（0 = 关闭，见 §2）
+        16  # 待判定消息量阈值：新增达 n、2n、3n… 条时额外尝试一次决策（0 = 关闭，见 §2）
     )
 ```
 
@@ -521,7 +521,6 @@ console/onebot 平台结构保持 `get_by_platform` 不变。迁移：`chat_conf
 
 | 文件 | 职责 |
 |---|---|
-| `agent/proactive/debounce.py` | `MessageDebouncer`：纯内存防抖状态机（写死 natural 档，`monotonic` 时钟） |
 | `agent/proactive/debounce.py` | `MessageDebouncer`：纯内存防抖状态机（写死 natural 档，`monotonic` 时钟） |
 | `agent/proactive/gate.py` | `GATE_SYSTEM_PROMPT` / `ReplyDecision` / 决策 Agent（进程级 lazy 单例）/ 决策模型配置与窗口解析（`gate_context_window`） |
 | `agent/proactive/gate_history.py` | `SessionGateHistory`（内存+DB 同步、决策调用）、尾部元信息构建、上下文护栏（`enforce_context_guard`）；每日清空边界（`daily_reset_boundary` / `restore_today` / `reset_context`） |

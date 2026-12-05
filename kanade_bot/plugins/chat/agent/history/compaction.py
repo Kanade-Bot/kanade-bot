@@ -103,21 +103,21 @@ def build_clear_mark(params: CompactionConfig) -> CompactionMark:
 class RemoveThinking[AgentDepsT](AbstractCapability[AgentDepsT]):
     """删除思考档：移除历史中全部思考输出（`ThinkingPart`），其余内容原样保留
 
-    取代 `ClearToolResults` 的零成本档地位（2026-11）：推理模型的思考输出
-    会随 `reasoning_content` 字段在每次请求中重发，是长会话上下文的主要
-    增长源之一。本策略是确定性 + 幂等的纯函数，mark 只存参数即可重放：
+    推理模型的思考输出随 `reasoning_content` 字段在每次请求中重发，是长会话
+    上下文的主要增长源之一。本策略是确定性 + 幂等的纯函数，mark 只存参数
+    即可重放：
 
     - 用户输入、assistant 文本输出、工具调用/结果全部原样保留；
     - 含其它内容的响应仅摘除思考 part（消息位置不变，前缀缓存自首个
       被改写消息起失效——由触发阈值保证只在确有回收时执行）；
     - 仅含思考的响应整条删除（思考之外无任何保留物）；
-    - 不设保留名额，最近一轮的思考同样删除。签名思考（Anthropic /
-      Gemini 需回放 signature 才能续接工具链）不适用本策略；生产环境为
-      OpenAI 兼容端点，思考删除后无需回放。
+    - 不设保留名额，最近一轮的思考同样删除；不适用于需要回放 signature
+      才能续接工具链的签名思考（Anthropic / Gemini）。
 
     触发判断由调用方负责（`TieredCompaction` 直接驱动 `compact`，
     `compact_between_turns` 自行过闸），未实现 `before_model_request`，
-    不可单独挂载到 agent。
+    不可单独挂载到 agent。选型背景（为何取代 `ClearToolResults`、签名思考为何
+    不适用）见 docs/agent_design/COMPACTION_DESIGN.md §2。
     """
 
     min_reclaim_tokens: int | None = field(default=None, kw_only=True)

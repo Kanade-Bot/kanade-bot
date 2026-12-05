@@ -26,6 +26,9 @@ PLACEHOLDER_PATTERN = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 FALSE_VALUES = frozenset({"", "false", "0", "no", "off", "none", "null"})
 """`when` 判定为假时的取值"""
 
+FALLBACK_PROMPT = "你是一只可爱的猫娘。"
+"""静态层兜底提示词：配置了片段文件却一个都没读到时使用，保证 Agent 至少有一条身份指令"""
+
 
 def _bool_str(value: bool) -> str:
     return "true" if value else "false"
@@ -124,11 +127,19 @@ class PromptRenderer:
         return fragments
 
     def render_files(self, variables: Mapping[str, str] | None = None) -> list[InstructionPart]:
-        """渲染静态层"""
+        """渲染静态层
+
+        配置了片段文件（`files` 非空）却一个都没读到时，用内置兜底提示词顶替；
+        显式配置空列表则静态层为空。
+        """
         values = self._values(variables)
-        return [
+        parts = [
             InstructionPart(content=self._substitute(f, values), name=f.stem) for f in self._files
         ]
+        if not parts and self._config.files:
+            logger.warning("静态层提示词片段全部缺失，使用内置兜底提示词")
+            parts.append(InstructionPart(content=FALLBACK_PROMPT, name="fallback"))
+        return parts
 
     def render_sections(self, variables: Mapping[str, str] | None = None) -> str:
         """渲染会话层：`when` 不满足的片段跳过，其余用空行拼成单个字符串"""
@@ -217,7 +228,7 @@ class ChatPrompt:
                 deps.sandbox is not None
                 and (deps.sandbox.uv_bin is not None or deps.sandbox.host_python is not None)
             ),
-            # 功能开关：与 `prepare_tools` 的过滤口径保持一致
+            # 功能开关：mcp_enabled 与实际挂载的 MCP 工具集保持同口径
             "mcp_enabled": _bool_str(self._mcp_available),
             "vision_enabled": _bool_str(self._agent_cfg.vision),
             "memories_enabled": _bool_str(bool(memory_context and memory_context.scopes())),

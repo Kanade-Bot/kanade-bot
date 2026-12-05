@@ -169,8 +169,8 @@ def resolve_model_context_window(config: BaseAgentConfig, *, label: str = "模�
 
     与压缩能力的每请求解析同源（优先 profile、再 registry），但**只解析一次**
     供调用方固化使用——避免 registry/网络状态随进程变化导致压缩阈值漂移。
-    `_fetch_model_metadata` 失败不缓存，这里调用会多一次重试机会；
-    仍拿不到时返回 None（调用方保持未固化状态，压缩能力自行回退）。
+    `/models` 的结果（含失败）由 `_fetch_model_metadata` 按端点+模型缓存，进程内
+    不再重试；拿不到时返回 None（调用方保持未固化状态，压缩能力自行回退）。
 
     窗口未知的代价不止阈值回退，因此解析失败会告警（`label` 标明是哪个模型）。
     """

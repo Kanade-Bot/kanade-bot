@@ -90,11 +90,27 @@ plugins/chat/
 → ChatSession.send_and_wait`（会话锁覆盖整轮，含 finally 的缓冲清理与轮末压缩）→
 `build_user_content`（分段 list[UserContent]）→ `agent.run_stream_events`
 （MCP toolsets per-run 附加）→ 流式 `PartEndEvent` → `deliver` 分段投递 →
-finally 轮末压缩 + 落库（`persist_run`）。
+finally 轮末压缩 + 落库（`persist_run`）。逐步细节见 `AGENT_DESIGN.md` §3。
 
 会话标识形如 `qq-group-{id}` / `qq-private-{id}` / `console-{group|private}-{id}`。
 
-## 权威设计文档（改架构前必读）
+## 文档分层（写文档前先看）
+
+同一件事只在一个地方维护，其余位置留指针。各层定位：
+
+| 载体 | 读者与时机 | 放什么 | 不放什么 |
+| --- | --- | --- | --- |
+| `README.md` | 想部署、配置的人 | 部署步骤、配置方法、FAQ | 内部设计 |
+| `docs/agent_design/` | 改某子系统之前 | **为什么这样设计**：不变式、决策与权衡、边界事实、已知限制 | 操作步骤、逐函数细节 |
+| 代码 docstring / 注释 | 正在读这段代码的人 | 局部契约（参数/返回/副作用）与局部 why（框架怪癖、必须保持的前提） | 演进史、事故复盘、跨模块论证——写进设计文档，代码里留一行「见 X_DESIGN §n」 |
+| 本文件 | AI agent，每次会话全文加载 | 怎么干活：命令、门禁、红线、索引 | 设计原理的长篇解释 |
+| `docs/changelog/`、`docs/TTS_WebSocket协议.md` | — | 版本变更记录、线协议参考 | — |
+
+- 拿不准放哪时：跨模块的 why → 设计文档；只对这段代码成立 → 注释；怎么干活 → 本文件
+- 仓库文档不引用 `cache/` 下的本地文件或未入库的路径（会烂链），外部参考写名称即可
+- 行为或架构变了，在同一提交里回写对应设计文档；本文件只在流程/约定变化时改
+
+### 权威设计文档（改架构前必读）
 
 | 文档 | 主题 |
 | --- | --- |
@@ -103,6 +119,7 @@ finally 轮末压缩 + 落库（`persist_run`）。
 | docs/agent_design/SESSION_STORE_DESIGN.md | 每会话一库存储 / marks / blobs / restore |
 | docs/agent_design/SANDBOX_DESIGN.md | mirage + sandlock 沙箱 / venv 预配 / 生命周期 |
 | docs/agent_design/PROACTIVE_DESIGN.md | 主动回复（防抖/概率闸/退避/决策历史） |
+| docs/agent_design/PROMPT_DESIGN.md | 系统提示词分层 / 占位符协议 / 前缀缓存约束 |
 | docs/agent_design/MEME_DESIGN.md | 表情包语义检索 |
 | docs/agent_design/MEMORY_DESIGN.md | 长期记忆 |
 
@@ -111,9 +128,9 @@ finally 轮末压缩 + 落库（`persist_run`）。
 1. **在线压缩与恢复重放必须共用同一个 `apply_strategy`**；恢复历史的字节必须与
    关闭前最后一次请求一致（provider 前缀缓存命中是显式设计目标）
 2. **系统提示词静态层字节必须稳定**：时间/每轮变化的内容不进 files 静态层
-   （由 `prompt.current_time_line()` 附到用户消息）；提示词占位符是双花括号
-   `{{var}}` 且只替换已知变量（`{{happy}}`、`{{表情包名称}}` 是发给模型的活约定，
-   不能动）
+   （时间由 `session/input_build.py` 以 `[时间] 发送者：` 前缀放在用户消息里）；
+   提示词占位符是双花括号 `{{var}}` 且只替换已知变量（`{{表情: 描述}}` 这类未知
+   占位符是发给模型的活约定，由 `deliver.py` 解析，不能当模板变量处理）
 3. **不缓存 `chat_configs.instance` 引用**（model_updater 会热替换实例指针），
    每次现读
 4. `min_clear_tokens` 是**绝对 token 阈值**；只有 target 类压缩参数才走 fraction
@@ -191,16 +208,17 @@ finally 轮末压缩 + 落库（`persist_run`）。
 - 生成物不手改：`schemas/*.json`（用「配置与 Schema」里的命令重新生成）、
   `uv.lock`（由 uv 维护）
 
-## 运维/部署事实
+## 运维事实（指针）
 
-- 图片渲染：htmlrender 0.8+ 连接**独立** playwright server（详见 README
-  「Playwright 渲染服务」）；bot 退出只断连不关浏览器
-- 沙箱依赖 sandlock，默认关闭（`sandbox.enabled: true` 开启）；内核要求与降级
-  机制见 README「沙箱」
+以下是 agent 改代码时容易踩的运行环境事实，细节都在别处维护：
+
+- 渲染服务必须先于 bot 启动，bot 退出只断连不关浏览器 → README「Playwright 渲染服务」
+- 沙箱依赖 sandlock、默认关闭（`sandbox.enabled: true` 开启）；内核要求与降级
+  → README「沙箱」、`SANDBOX_DESIGN.md` §5
 - 换提供方/模型时先确认上下文窗口可解析：`/models` 不可用的端点必须在模型配置里显式写 `context_window` / `max_output_tokens`；启动日志
   出现「上下文窗口无法解析」告警即未固化（轮末压缩跳过、阈值回退 200k）
-- 摘要 marks 被清空后的回填工具：`scripts/restore_compaction_marks.py`（默认预演，
-  `--apply` 才写库；详见 `docs/agent_design/COMPACTION_DESIGN.md` §10）
+  → `COMPACTION_DESIGN.md` §7
+- 会话库相关的已知限制（`ContextBudgetError` 的表现、marks 被清空的后果）→ `COMPACTION_DESIGN.md` §9
 
 ## 改动自检清单
 
@@ -211,4 +229,4 @@ finally 轮末压缩 + 落库（`persist_run`）。
 4. 涉及配置字段：重新生成 schema + 同步 config-example.yaml
 5. `grep` 被重命名/移除的旧符号确认无残留 import
 6. 提交前 `git checkout -- uv.lock`（若只是跑过测试）
-7. 架构改动：回写 `docs/agent_design/` 对应文档
+7. 架构改动：回写 `docs/agent_design/` 对应文档（新增文档先登记到「权威设计文档」表）

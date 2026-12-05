@@ -50,15 +50,13 @@ class ChatPromptConfig(AttrDocModel):
     """静态层片段文件名（相对 `dir`），按顺序拼接
 
     只允许出现**进程恒定**的内容，构造时一次性求值。
+    配置的文件一个都没读到时，使用代码内置的兜底提示词。
     """
 
     sections: list[PromptSectionConfig] = DEFAULT_PROMPT_SECTIONS
     """会话层片段，在 `files` 之后按配置顺序拼接，每轮重新求值
 
     只能放**每会话恒定**的内容。"""
-
-    fallback: str = "你是一只可爱的猫娘。"
-    """静态层片段全部缺失时的兜底提示词"""
 
     vars: dict[str, str] = {}
     """自定义模板变量，可覆盖内置变量；优先级最高

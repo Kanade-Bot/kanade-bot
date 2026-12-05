@@ -133,7 +133,7 @@ class SessionGateHistory:
     重启按恢复口径加载普通行，请求前缀与关机前一致，前缀缓存跨重启命中。
     每日定时清空内存生效序列（`reset_context`，时刻见 `daily_reset_boundary`），
     重启经 `restore_today` 只取当日行；跨清空时刻的前缀缓存失效属预期。
-    上下文规模由每日清空约束，超限由护栏兑底截断（`enforce_context_guard`），
+    上下文规模由每日清空约束，超限由护栏兜底截断（`enforce_context_guard`），
     不做摘要压缩。
     """
 

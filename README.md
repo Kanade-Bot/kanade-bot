@@ -14,6 +14,13 @@
 
 宵崎奏Bot是一个基于[NoneBot2](https://nonebot.dev/)框架的机器人，使用[Pydantic AI](https://pydantic.dev/docs/ai/overview/)开发聊天Agent，并提供一些有趣的功能命令。同时支持Console和OneBot v11适配器，方便在不同环境中使用。
 
+## 文档
+
+- 部署与配置见本文件；
+- 聊天Agent各子系统的设计文档（压缩、会话存储、沙箱、主动回复、提示词、记忆、表情包检索）在[`docs/agent_design/`](docs/agent_design/)；
+- TTS网关与推理节点之间的线协议见[`docs/TTS_WebSocket协议.md`](docs/TTS_WebSocket协议.md)；
+- 与AI编码代理协作的约定（构建、测试、提交规范、红线）见[`AGENTS.md`](AGENTS.md)。
+
 ## 部署
 
 1. 克隆仓库到本地；

@@ -124,7 +124,6 @@
                 "when": "is_group"
               }
             ],
-            "fallback": "你是一只可爱的猫娘。",
             "vars": {}
           },
           "description": "模块化系统提示词配置"
@@ -186,7 +185,7 @@
             "abbreviations.md",
             "environment.md"
           ],
-          "description": "静态层片段文件名（相对 `dir`），按顺序拼接\n\n只允许出现**进程恒定**的内容，构造时一次性求值。",
+          "description": "静态层片段文件名（相对 `dir`），按顺序拼接\n\n只允许出现**进程恒定**的内容，构造时一次性求值。\n配置的文件一个都没读到时，使用代码内置的兜底提示词。",
           "items": {
             "type": "string"
           },
@@ -218,12 +217,6 @@
           },
           "title": "Sections",
           "type": "array"
-        },
-        "fallback": {
-          "default": "你是一只可爱的猫娘。",
-          "description": "静态层片段全部缺失时的兜底提示词",
-          "title": "Fallback",
-          "type": "string"
         },
         "vars": {
           "additionalProperties": {
@@ -2017,7 +2010,6 @@
             "mcp_servers": null,
             "prompt": {
               "dir": "prompts/",
-              "fallback": "你是一只可爱的猫娘。",
               "files": [
                 "identity.md",
                 "chat_style.md",
@@ -3044,7 +3036,6 @@
           "model": "",
           "prompt": {
             "dir": "prompts/",
-            "fallback": "你是一只可爱的猫娘。",
             "files": [
               "identity.md",
               "chat_style.md",

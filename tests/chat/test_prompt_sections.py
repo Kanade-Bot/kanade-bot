@@ -1,7 +1,10 @@
-"""提示词会话层条件拼接：Python 环境段随可用性禁用
+"""提示词渲染：会话层条件拼接与静态层兜底
 
 `sandbox_python.md` 独立成段（`when=python_env_available`）：uv 与宿主
 python3 全部缺失时不给模型任何 Python 环境的引导。
+
+静态层配置了片段文件却一个都没读到时，用内置兜底提示词顶替
+（`FALLBACK_PROMPT`）；显式配置空列表则不兜底。
 """
 
 from __future__ import annotations
@@ -11,6 +14,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).parents[2]
 PROMPT_PATH = REPO_ROOT / "kanade_bot/plugins/chat/agent/prompt.py"
@@ -51,7 +55,28 @@ def _load_prompt_module():
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules["kchat.agent.prompt"] = module
-    spec.loader.exec_module(module)
+
+    # prompt.py 顶层 `require("tts")` 并导入 tts 配置，依赖完整插件链：这里桩掉
+    # require 并提供配置壳，使本文件能独立运行（不依赖其他测试先加载插件链）
+    import nonebot
+
+    tts_config_key = "kanade_bot.plugins.tts.config"
+    tts_config = types.ModuleType(tts_config_key)
+    tts_config.tts_configs = types.SimpleNamespace(  # type: ignore[attr-defined]
+        instance=types.SimpleNamespace(tts_emotions={})
+    )
+    previous_tts_config = sys.modules.get(tts_config_key)
+    real_require = nonebot.require
+    sys.modules[tts_config_key] = tts_config
+    nonebot.require = lambda *_args, **_kwargs: None  # type: ignore[assignment]
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        nonebot.require = real_require  # type: ignore[assignment]
+        if previous_tts_config is None:
+            sys.modules.pop(tts_config_key, None)
+        else:
+            sys.modules[tts_config_key] = previous_tts_config
     return module
 
 
@@ -104,6 +129,39 @@ class PromptSectionRenderTest(unittest.TestCase):
         self.assertNotIn("# 沙箱工作区", rendered)
         self.assertNotIn("setup_python_env", rendered)
         self.assertEqual(rendered, "")
+
+
+class FallbackPromptTest(unittest.TestCase):
+    """静态层片段配置了却全部缺失时，用内置兜底提示词顶替"""
+
+    def setUp(self):
+        self.module = _load_prompt_module()
+
+    def _render_files(self, files: list[str]) -> list[Any]:
+        cfg = types.SimpleNamespace(dir="prompts/", files=files, vars={}, sections=[])
+        renderer = self.module.PromptRenderer(cfg, root=PROMPTS_DIR)  # type: ignore[arg-type]
+        return renderer.render_files()
+
+    def test_all_files_missing_uses_fallback(self):
+        parts = self._render_files(["nonexistent.md"])
+        self.assertEqual(
+            [(part.name, part.content) for part in parts],
+            [("fallback", self.module.FALLBACK_PROMPT)],
+        )
+
+    def test_partially_missing_only_skips_missing(self):
+        """部分缺失只跳过缺失的片段，不触发兜底"""
+        parts = self._render_files(["identity.md", "nonexistent.md"])
+        self.assertEqual([part.name for part in parts], ["identity"])
+
+    def test_existing_files_render_normally(self):
+        parts = self._render_files(["identity.md"])
+        self.assertEqual(len(parts), 1)
+        self.assertNotEqual(parts[0].content, self.module.FALLBACK_PROMPT)
+
+    def test_unconfigured_files_stay_empty(self):
+        """显式配置空列表 = 不要静态层，不注入兜底"""
+        self.assertEqual(self._render_files([]), [])
 
 
 class PythonEnvVarTest(unittest.TestCase):

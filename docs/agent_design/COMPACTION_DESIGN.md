@@ -1,6 +1,6 @@
 # 会话压缩设计（Compaction）
 
-> 实现位置：`kanade_bot/plugins/chat/agent/history/compaction.py`
+> 实现位置：`kanade_bot/plugins/chat/agent/history/compaction.py`（策略与落库编排）、`history/budget.py`（估算与请求预算）、`history/store.py`（重放）、`kanade_bot/utils/pai_runtime.py`（窗口解析）
 > 本文只讲压缩策略、触发时机、token 估算与预算控制；压缩事件在数据库中的存储与恢复重放见 `SESSION_STORE_DESIGN.md`。
 
 ## 1. 职责与不变式
@@ -46,7 +46,7 @@ DB 保留全量原始消息，压缩以事件（mark）形式落库、恢复时�
 
 - **轮末压缩**是常规路径：在 `send_and_wait` 的 finally 里执行，传入 run 结束时的完整历史（避免重复 restore），失败只记日志不影响会话状态。此时 usage 锚点就是最终响应、其后没有新消息，天然免疫 run 内「锚点后字符启发式」的误估。
 - **在线应急阀**仅防单轮内上下文暴涨（如工具返回巨型内容）击穿窗口：`RecordingCompaction` 包住分层策略，按会话记录 run 内每次压缩的前后快照，run 结束由 `persist_run` 落库。`online_valve_fraction=None` 时用 `_NoopCapability` 占位，记录路径保持统一。记录前后快照必须各自拷贝：`TieredCompaction` 以 `ctx.messages[:] = ...` 原地替换列表，直接引用同一对象会让前后指纹永远相等、压缩事件静默丢失。
-- 手动压缩命令（`/压缩`）经 `compact_now` 直接执行，不经过触发判断；`build_summary` 构造中 `max_fraction` 仅为满足构造校验（摘要档未启用时以 1.0 占位）。轮末、应急阀与手动三路共用 `build_remove_thinking` / `build_summary` 同一构造，保证策略行为与 mark 重放一致。
+- 手动压缩命令（`压缩会话`）经 `compact_now` 直接执行，不经过触发判断；`build_summary` 构造中 `max_fraction` 仅为满足构造校验（摘要档未启用时以 1.0 占位）。轮末、应急阀与手动三路共用 `build_remove_thinking` / `build_summary` 同一构造，保证策略行为与 mark 重放一致。
 
 ## 4. Token 估算
 
@@ -77,7 +77,7 @@ DB 保留全量原始消息，压缩以事件（mark）形式落库、恢复时�
 
 ## 7. 上下文窗口固化
 
-窗口来源优先级：显式配置 `context_window` > `/models` 元数据缓存（重试，不失败缓存…见已知问题）> genai-prices > 回退 200k。manager 初始化时把解析结果 `model_copy` 进压缩参数：
+窗口来源优先级：显式配置 `context_window` > `/models` 元数据缓存（成功与失败结果都缓存，失败告警一次）> genai-prices > 回退 200k。manager 初始化时把解析结果 `model_copy` 进压缩参数：
 
 - 固化值进入 mark 指纹——窗口两侧都已知且不同时可被检测为参数漂移，restore 自动丢弃旧 marks 全量重放；窗口未知（`None`）不构成漂移（SESSION_STORE_DESIGN §6）；
 - `TieredCompaction` 不再每请求解析窗口（历史事故：解析在 run 内漂移导致阈值静默变化）；
@@ -106,7 +106,7 @@ DB 保留全量原始消息，压缩以事件（mark）形式落库、恢复时�
 ## 9. 已知限制
 
 - `ContextBudgetError` 无专门捕获路径：用户侧表现为通用错误文案且本轮消息丢失（finally 轮末压缩会隐式自愈占用）。
-- 模型元数据获取失败会缓存 `(None, None)`，与「失败不缓存」的 docstring 相悖（存量问题）。
+- 模型元数据（`/models`）获取失败的结果同样进入进程级缓存（每个端点+模型只告警一次），之后不再重试：瞬态失败造成的窗口未知要重启进程才恢复，生产上应在模型配置里显式写 `context_window` / `max_output_tokens` 规避（见 §7）。
 - `summary_keep_user_messages` 保留的用户消息内嵌二进制时原样保留，成本随之（工具返回的图片走 `view_image` 的 tool 通道而非用户消息，清工具结果即自愈，不受此影响）。
-- 摘要 marks 被清空后的大会话只能靠分块摘要重新生成摘要：会话的全量原始历史超过模型窗口时（大会话被全量复活后），新摘要要用多次大请求换回来，且替代的是原有摘要链。手里有事故前的会话库副本时，用 `scripts/restore_compaction_marks.py` 回填被清空的 marks 更划算（消息行 append-only，旧 marks 对现行库依然成立；脚本默认预演，`--apply` 才写库并自动备份）。harness 0.77 及以前没有分块摘要，这种会话每一轮都以 `ContextBudgetError` 结束。
+- 摘要 marks 被清空后的大会话只能靠分块摘要重新生成摘要：会话的全量原始历史超过模型窗口时（大会话被全量复活后），新摘要要用多次大请求换回来，且替代的是原有摘要链。harness 0.77 及以前没有分块摘要，这种会话每一轮都以 `ContextBudgetError` 结束。
 
