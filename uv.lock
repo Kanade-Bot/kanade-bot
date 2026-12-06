@@ -1299,7 +1299,7 @@ wheels = [
 
 [[package]]
 name = "fastapi"
-version = "0.165.1"
+version = "0.165.2"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
 dependencies = [
     { name = "annotated-doc" },
@@ -1310,9 +1310,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/24/06/01d4248ce9aa478969328411e9028c04b07df549239f720457e0a3e8c7a7/fastapi-0.165.1.tar.gz", hash = "sha256:d8c10e536963d61a40379cc9e7e3dc677b4be27061aa4c8b5332dea7ec30c4a8", size = 558685, upload-time = "2026-12-03T13:11:39.62Z" }
+sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/a4/c9/de721ad29209ed50c8a364d119462c02ff49e53c9116f31586f2b8443766/fastapi-0.165.2.tar.gz", hash = "sha256:ffafd88c235d7b710f37f4192ad1cb66ec893ca58dc4af7df7d40914ea703f16", size = 558982, upload-time = "2026-12-05T12:53:15.935Z" }
 wheels = [
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/5f/f7/7b5ee0a6b83e48196f2b7c7f407c917dbaa5996f37e91aa29e4c0f258fe7/fastapi-0.165.1-py3-none-any.whl", hash = "sha256:67064692e45839910709f7d39e1ebaafcc7af022e3b2e1d3a80eea6baceb3c8b", size = 159878, upload-time = "2026-12-03T13:11:38.202Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/47/8b/384714796410f3b953ecd5487ba70d0df8ee5dd9021dd9165e598f962e16/fastapi-0.165.2-py3-none-any.whl", hash = "sha256:152bb705f68001b485d84082cd542b33629515ec6c17038e4bc868581de8a8c1", size = 160295, upload-time = "2026-12-05T12:53:14.663Z" },
 ]
 
 [[package]]
@@ -2113,7 +2113,7 @@ requires-dist = [
     { name = "mcstatus", specifier = ">=13.0.1" },
     { name = "mirage-ai", specifier = ">=0.1.0" },
     { name = "nonebot-adapter-console", specifier = ">=0.9.0" },
-    { name = "nonebot-adapter-onebot", git = "https://gh-proxy.org/https://github.com/njdldkl666699/kanade-bot-adapter-onebot.git?rev=master" },
+    { name = "nonebot-adapter-onebot", specifier = ">=2.4.6" },
     { name = "nonebot-plugin-apscheduler", specifier = ">=0.5.0" },
     { name = "nonebot-plugin-chatrecorder", git = "https://gh-proxy.org/https://github.com/njdldkl666699/nonebot-plugin-chatrecorder.git?rev=main" },
     { name = "nonebot-plugin-datastore", specifier = ">=1.3.1" },
@@ -2358,11 +2358,11 @@ wheels = [
 
 [[package]]
 name = "logfire-api"
-version = "6.1.0"
+version = "6.2.0"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
-sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/6e/d8/328db17664a660c54ee492e4445fd24b9ae18443eeb81f7e9c91d615b5ba/logfire_api-6.1.0.tar.gz", hash = "sha256:3dc393128d55fdcd8b61550a49d7046f806971ee79f76ff76d635bcb948426c8", size = 105884, upload-time = "2026-11-30T12:21:08.2Z" }
+sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/a5/96/f88ca441df428d281080c4840afe4817c443c3bb59486b79daa3c1e8575d/logfire_api-6.2.0.tar.gz", hash = "sha256:f4583a9c818fc4638a53d43c2de8f8850eeac897272db674548db14775db97ea", size = 108904, upload-time = "2026-12-05T18:35:29.417Z" }
 wheels = [
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/39/0d/4356b6c245d5108f992c4ebc49b0283cbdd52138a6402961737bd009a3f1/logfire_api-6.1.0-py3-none-any.whl", hash = "sha256:9af930e4ddb881c357f9b7202efc6f428a5d60aba44a447c58290ab50408ac7f", size = 160763, upload-time = "2026-11-30T12:21:04.338Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/dc/89/440d6fe1818ffd220cb4b0e993f4105a8f9c91586a41365dba1951b2c4e6/logfire_api-6.2.0-py3-none-any.whl", hash = "sha256:d3dda93e1a41c21912f54a65a27a80a2f13dcc4e222fd7c6e42b2bf4d3c490e3", size = 165003, upload-time = "2026-12-05T18:35:24.992Z" },
 ]
 
 [[package]]
@@ -2716,7 +2716,7 @@ wheels = [
 
 [[package]]
 name = "mirage-ai"
-version = "0.1.0"
+version = "0.1.1"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
 dependencies = [
     { name = "aiofiles" },
@@ -2737,16 +2737,16 @@ dependencies = [
     { name = "typer" },
     { name = "uvicorn", extra = ["standard"] },
 ]
-sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/cb/79/541083ca48e82602188e57ffdc1a0690b123cff43097b588f0b6f462b41f/mirage_ai-0.1.0.tar.gz", hash = "sha256:51e89ee40754ec46efbaf2f7fedea24363a9e37a01368cca8d8d145a57d77801", size = 7365503, upload-time = "2026-11-24T13:48:33.809Z" }
+sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/1f/41/5efa6f95597e379c206f74cf4c49685011f04c2ea623af932764599fa974/mirage_ai-0.1.1.tar.gz", hash = "sha256:0c92ccbd73bd755958226c494b5ec7a8160949ec1f87e43dd77ed2b4ae8a1bad", size = 8842038, upload-time = "2026-12-05T21:43:51.144Z" }
 wheels = [
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/7f/50/e023ceff9f0b2e4639fd9d03697ddb66430b5037dd205ff81182d4283192/mirage_ai-0.1.0-cp312-abi3-macosx_10_12_x86_64.whl", hash = "sha256:cd13d2d49fc23cb6053fc67bf286bd94f1282b89ce7e3387735f4a43d547939a", size = 22505479, upload-time = "2026-11-24T13:48:14.07Z" },
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/10/45/58e7bf74d7bd4a0919be54b6d127c261b0c7d3fd9ee0f346355e01fcbde0/mirage_ai-0.1.0-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:3da5d89d73ea2ebf5ad34c39a1c2a9d6fe827b3cbb7804eb92ced84e6d9320fa", size = 21760345, upload-time = "2026-11-24T13:48:42.239Z" },
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/bc/15/7f4c706db9b271f829895e4b4f4edc012f0f81ffb1039b49ede7e29938bd/mirage_ai-0.1.0-cp312-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:e184d61821d54134a542006994183c11caf492e4f0e68100579ed17cdadaee5c", size = 22020187, upload-time = "2026-11-24T13:48:09.764Z" },
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/7e/16/f1ae9998f41b90beea0afe3a562e1bd0fd54c4db5c8e4e017debcee1d6d3/mirage_ai-0.1.0-cp312-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:09932e185f7f1ab6acde73cb46919284eb504722e8b2222844f2cf385f866ff0", size = 22862810, upload-time = "2026-11-24T13:48:18.83Z" },
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/c7/0c/bce54f0351e0a26973a5ce154c0cd80826b1b48f378c9cedea4dbe7c7727/mirage_ai-0.1.0-cp312-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:7e2595fe30dd3af6f76d9df8171dceff4a6226cdbfcdec4c3fbaf320167d6d28", size = 22195658, upload-time = "2026-11-24T13:48:37.231Z" },
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/9f/71/0b5f6dd924ce66525481e8232bb28d5bf3f510f6a1cdac9b002be010bd06/mirage_ai-0.1.0-cp312-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:a84b368a0e233c6cf3188ec27025e5cc6726a793bab6a7e1a558221806f948d5", size = 23076241, upload-time = "2026-11-24T13:48:23.226Z" },
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/38/3d/272aa9e6e2e10a9f1841f57895b2d7f9512425f4062b7ec97f1a59eb3fbb/mirage_ai-0.1.0-cp312-abi3-win_amd64.whl", hash = "sha256:095dd984729d72c2ea6590a5da32973bc59b7feb68517d5523c6bff598bf56ba", size = 23551185, upload-time = "2026-11-24T13:48:27.136Z" },
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/61/73/b2da58342ffe12e4beb2ce7dacf09b1b58f2bebada416d3c01c6dee3fe2a/mirage_ai-0.1.0-cp312-abi3-win_arm64.whl", hash = "sha256:bec5a66b31f1a2fc7709c6817c98f19ecd426d1a757e7e6b322b2c0f5e521192", size = 22544620, upload-time = "2026-11-24T13:48:31.156Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/2b/2a/a779a3e2ed462b3b43e520a299d3c34bea75d8b9f0b9c5f99cccd27c0fd1/mirage_ai-0.1.1-cp312-abi3-macosx_10_12_x86_64.whl", hash = "sha256:d234a838236892741f2c62fce3c5e8f54a962cdfc86c0becbb6ca73f7edf56fb", size = 24251596, upload-time = "2026-12-05T21:44:03.984Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/6c/82/d21b876d6e32d6a6bd87b9eec2506ad8e303312cf578840fe7ea4b7c7f4b/mirage_ai-0.1.1-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:3421af158f2d58d8f9b3ba5f6c475a58a661d2a8ccad129dfa11ec95aee4a8a8", size = 23485734, upload-time = "2026-12-05T21:43:43.538Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/4d/34/828c1c2e3d23351e6312cdf192b53a9fb5d4760362e9cb0f267acf1cb886/mirage_ai-0.1.1-cp312-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:9bb97f3a2306d90fbf8d3e219d0c366c758e022f9fefa90d59101a2245dff365", size = 23746833, upload-time = "2026-12-05T21:44:18.225Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/17/a0/3ff6aea55067f1acebca9f487cee0ae9dfb790f96f76a9d19ed94e5dcfec/mirage_ai-0.1.1-cp312-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:addcd6293e4b9c06593c47680268d002fd8ade40bb65642feed499fb21b16b21", size = 24604204, upload-time = "2026-12-05T21:43:48.188Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/ff/a1/b1bde24aff2f9f5b2dfe1afe532fa0cbc54853914364b0f0a8b9a7a64ea2/mirage_ai-0.1.1-cp312-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:8403920e999865d3375d0ff3518f8da2977cd3da97ca77513d8f344f4be79317", size = 23927395, upload-time = "2026-12-05T21:44:11.111Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/19/0f/152051a6b8405e718132be1ea04fae8761fab43b56b809a39993203beca3/mirage_ai-0.1.1-cp312-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:08b3f43022a9cf393b7790583b49b0a4407d063f351c08b28574a7e19e5e4c91", size = 24820838, upload-time = "2026-12-05T21:43:55.323Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/2d/76/d2c17ab0e5d1cd3bf2f93753098824eb5a077c2451f2503644bee57999e2/mirage_ai-0.1.1-cp312-abi3-win_amd64.whl", hash = "sha256:232069e696deef2fbbeaf7ed82f0a60ceab02ccb2d4245ee71891ae9f68a7747", size = 25353712, upload-time = "2026-12-05T21:43:59.552Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/7d/5b/7f8096c7802a5ef14136c3abe98931002d79299a431cb4978c6cda492550/mirage_ai-0.1.1-cp312-abi3-win_arm64.whl", hash = "sha256:a5c8bcac71f4061d2d1fc4c6502661637ee4a12e57fa986fa9ee238a91df096e", size = 24322384, upload-time = "2026-12-05T21:44:22.331Z" },
 ]
 
 [[package]]
@@ -3162,12 +3162,16 @@ wheels = [
 [[package]]
 name = "nonebot-adapter-onebot"
 version = "2.4.6"
-source = { git = "https://gh-proxy.org/https://github.com/njdldkl666699/kanade-bot-adapter-onebot.git?rev=master#60623d73a6895f08e4b69ac6f7d0032f5a18155e" }
+source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
 dependencies = [
     { name = "msgpack" },
     { name = "nonebot2" },
     { name = "pydantic" },
     { name = "typing-extensions" },
+]
+sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/11/97/504e898471c2ba18a5c0f8db99ed81e755f6b3cbf647ce804485d8b8f77e/nonebot_adapter_onebot-2.4.6.tar.gz", hash = "sha256:e33c93649ad11b320d8e9ff213635f29b23b4d0413c9158bd031c513c2f8f701", size = 40107, upload-time = "2024-10-24T07:34:57.623Z" }
+wheels = [
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/60/a8/219fb6327b3395b9b05d2e46383795825d079d1c024660304037d3dc0448/nonebot_adapter_onebot-2.4.6-py3-none-any.whl", hash = "sha256:b1ec7023fd83d731f63b513217327a57d12893a261944934b9195f79173791ad", size = 49626, upload-time = "2024-10-24T07:34:56.115Z" },
 ]
 
 [[package]]
@@ -3772,43 +3776,43 @@ wheels = [
 
 [[package]]
 name = "opentelemetry-api"
-version = "1.46.1"
+version = "1.45.3"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
 dependencies = [
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/7d/b0/99de1d44362c8cafb4ea383f28274fd5af2c06ca538983c912e1f9a6ec67/opentelemetry_api-1.46.1.tar.gz", hash = "sha256:070965952c8c5c5fe4784b19c1a413aaa9d4f9e0651bc3cbac4aa8a74888acd9", size = 85301, upload-time = "2026-12-04T21:26:03.53Z" }
+sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/c1/6f/232335085d0f5b1fd61fcbae1099a2d433ac4d0e5ab5f8423a1a9861a8d8/opentelemetry_api-1.45.3.tar.gz", hash = "sha256:3b8b2769fffe5118a310c93639da9c02cbbcfde488866c721b0e7bc0d67a4ab5", size = 73279, upload-time = "2026-12-01T09:38:28.314Z" }
 wheels = [
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/f1/f0/20152aa78eaed1f3546b5ab5694084370244c562f930f74c4ad8a31170dd/opentelemetry_api-1.46.1-py3-none-any.whl", hash = "sha256:d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5", size = 65371, upload-time = "2026-12-04T21:25:41.64Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/47/20/9cae605f31522831fdda12161c543b011295177d5179dcf48b3f3d89913c/opentelemetry_api-1.45.3-py3-none-any.whl", hash = "sha256:7b9fcabfdfda5167446caa86641f085915fc1eb7ea9cbd23038c861f6a3c02bf", size = 60336, upload-time = "2026-12-01T09:38:07.013Z" },
 ]
 
 [[package]]
 name = "opentelemetry-exporter-otlp-common"
-version = "0.67b1"
+version = "0.66b3"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
 dependencies = [
     { name = "opentelemetry-sdk" },
 ]
-sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/cb/e6/ce2dccabd4ae43a1ad70b8b16d7fb2545caad25eb139e145d31505d435a0/opentelemetry_exporter_otlp_common-0.67b1.tar.gz", hash = "sha256:86e3687eccce3a4c6adc4c499050c51c8f88c8b8bb4708373500ed7a8df947fb", size = 14528, upload-time = "2026-12-04T21:26:06.358Z" }
+sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/84/90/20bf0798a0b94cd5d0d8a118708c13516062d8063a6ae1e6457cc53a5136/opentelemetry_exporter_otlp_common-0.66b3.tar.gz", hash = "sha256:c63d3f4a7721c7df7753437ff85d8ea17d30e3b3274e15292dee99caa70531b1", size = 14325, upload-time = "2026-12-01T09:38:31.099Z" }
 wheels = [
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/fa/72/83e7c71bfdb1912922b35d53f06171bd31ddb8e812d63b173f3df9083cf4/opentelemetry_exporter_otlp_common-0.67b1-py3-none-any.whl", hash = "sha256:44c546c30665de895347b37aab81dc7ae73d477bf740aae9ef28431b522d4015", size = 12509, upload-time = "2026-12-04T21:25:45.915Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/65/04/27e18d9a8fbb60d166aec227efbcd32fd46f3bf4e0253de2639327540024/opentelemetry_exporter_otlp_common-0.66b3-py3-none-any.whl", hash = "sha256:3e0e1880e48b709352b0f902034d8c557ffb3258540f2337fb00e37281fbcac0", size = 12384, upload-time = "2026-12-01T09:38:11.208Z" },
 ]
 
 [[package]]
 name = "opentelemetry-exporter-otlp-proto-common"
-version = "1.46.1"
+version = "1.45.3"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
 dependencies = [
     { name = "opentelemetry-proto" },
 ]
-sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/4b/cd/45da1ba26eb0e895d13c3289d6c1d629b785327d508207fa4032bdae65c7/opentelemetry_exporter_otlp_proto_common-1.46.1.tar.gz", hash = "sha256:5f41c35139e0979c1eb5268cebdb4beed84fbd53f957c966a886f77b28669d95", size = 20039, upload-time = "2026-12-04T21:26:08.628Z" }
+sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/66/e2/27db5595d1592b44cca9d3390d8ff2f13623dafd1f5699280de65ab4a866/opentelemetry_exporter_otlp_proto_common-1.45.3.tar.gz", hash = "sha256:5ddb45dd134ed63078f04f687de87959d20f8933248530f607b5e2d6fc6530c7", size = 18873, upload-time = "2026-12-01T09:38:33.993Z" }
 wheels = [
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/66/00/d9411780634917e0303e458841c60ce667e68c843575c0b258027b699f22/opentelemetry_exporter_otlp_proto_common-1.46.1-py3-none-any.whl", hash = "sha256:5af8affe98740d4c20e413bff798f91331ded047a8d1e6ddafc75251a450e0bc", size = 15929, upload-time = "2026-12-04T21:25:49.343Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/3c/37/d2fcd62c565099c59eb767695787b579231760f249fec1b90424b91f43a9/opentelemetry_exporter_otlp_proto_common-1.45.3-py3-none-any.whl", hash = "sha256:6e063da136fe9a1df233eebcb528146c09c887d7e3a17df3c60c68d7d3dca3d3", size = 15393, upload-time = "2026-12-01T09:38:14.374Z" },
 ]
 
 [[package]]
 name = "opentelemetry-exporter-otlp-proto-grpc"
-version = "1.46.1"
+version = "1.45.3"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
 dependencies = [
     { name = "googleapis-common-protos" },
@@ -3820,48 +3824,48 @@ dependencies = [
     { name = "opentelemetry-sdk" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/ea/06/b5c68ba691c9df014bfc4d561b9f8c02350ba984c12907b1eceb0383ed3a/opentelemetry_exporter_otlp_proto_grpc-1.46.1.tar.gz", hash = "sha256:f63596ab0b0558261d32c1d6c0dd0aa79e0fb278f1a0946003e04958e1d1efc7", size = 28893, upload-time = "2026-12-04T21:26:09.163Z" }
+sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/a2/37/7d6172c957e8e8f3ccc9e1fbb53c1fa00be94a69a92f7f78b69a0b6858dd/opentelemetry_exporter_otlp_proto_grpc-1.45.3.tar.gz", hash = "sha256:4f81254adc85c63a2119477483c49b1fdaaaa01f42391d6850273bae6424d69f", size = 25995, upload-time = "2026-12-01T09:38:34.54Z" }
 wheels = [
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/e7/46/618015bd8e321c2cf2a4ade4cf7f75a2c045ce53eeb18db663b6fb061faf/opentelemetry_exporter_otlp_proto_grpc-1.46.1-py3-none-any.whl", hash = "sha256:3a55e38bf05e1cb8dc90279e92ad4f38d16f5b2cfc664896cce3c330879c5385", size = 20643, upload-time = "2026-12-04T21:25:50.417Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/16/5d/14a2cc96396c03f9ac65552a79988de51551854a273d520e5a364b5aa865/opentelemetry_exporter_otlp_proto_grpc-1.45.3-py3-none-any.whl", hash = "sha256:636cc0eea9e89e747e555e47a36f5f32e0ed15d331b7e16df4f4e53a197ad378", size = 19491, upload-time = "2026-12-01T09:38:15.188Z" },
 ]
 
 [[package]]
 name = "opentelemetry-proto"
-version = "1.46.1"
+version = "1.45.3"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
 dependencies = [
     { name = "protobuf" },
 ]
-sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/a4/5b/d928384858444ab124ad6da394a2f430832cd28071bbb917835095afae24/opentelemetry_proto-1.46.1.tar.gz", hash = "sha256:a7548cab4c5211b75ca87f8cc8a49dff19d2f70785fd7074833604401e5b4234", size = 46495, upload-time = "2026-12-04T21:26:15.38Z" }
+sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/74/9c/f96bc1249dbdeaed15775ce793293b6849d46fe0b361ee100fae8e163eef/opentelemetry_proto-1.45.3.tar.gz", hash = "sha256:5dcb9235a521ad06cdcf0931aa4c2bd51e620967925b567311a92180b79c9b49", size = 46490, upload-time = "2026-12-01T09:38:40.407Z" }
 wheels = [
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/6e/5f/01c1224ed1b5837b97b2ac3090bad33f192e66d2ccfb6c9b07dc31663a96/opentelemetry_proto-1.46.1-py3-none-any.whl", hash = "sha256:434cad6e36f5a009a35805abb0feb3fd7a061a9ab43fcf8b33312d2a550b9793", size = 72492, upload-time = "2026-12-04T21:25:58.771Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/06/fa/f91904803b702fdc1c219fe0ca300a671aaafbbad328a56d77cbacb8c88d/opentelemetry_proto-1.45.3-py3-none-any.whl", hash = "sha256:2d73eba02afff4d353d07b6c185762cdbf7af8376dd9a6674296e32a9992e6d2", size = 72484, upload-time = "2026-12-01T09:38:23.481Z" },
 ]
 
 [[package]]
 name = "opentelemetry-sdk"
-version = "1.46.1"
+version = "1.45.3"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
 dependencies = [
     { name = "opentelemetry-api" },
     { name = "opentelemetry-semantic-conventions" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/e0/0a/0c5c8d473771f76c4a4926f27438a68a020a08197fea1170ffde9a418dde/opentelemetry_sdk-1.46.1.tar.gz", hash = "sha256:11de3f580ca275c8b7e57429c74edb5cea129f5d23222055380be67a683940ce", size = 237381, upload-time = "2026-12-04T21:26:16.579Z" }
+sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/66/32/64ec6a9efb1a4ddfc66b6029df2f88fd3801bd87cd0d8b2600575f8880fe/opentelemetry_sdk-1.45.3.tar.gz", hash = "sha256:59c446f0e5468b6b009abc6b256514a19fab8f1e57c876b21f7576392979c37e", size = 221701, upload-time = "2026-12-01T09:38:41.63Z" }
 wheels = [
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/13/2b/8d7b9f35dfa54e9c25949596468e03aa717dda2784ecd77cb15b4f9be1e4/opentelemetry_sdk-1.46.1-py3-none-any.whl", hash = "sha256:39a60b871ead2d8679c355e1e03c03ad95a4815c36b7f6d62c9d7bcc2a72a80b", size = 143548, upload-time = "2026-12-04T21:26:00.715Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/d9/fd/d45ab29637b44757ff70e0d2fdef69e08fb356ad194b1021dfec7eee53f6/opentelemetry_sdk-1.45.3-py3-none-any.whl", hash = "sha256:0d6b4bbcdbc9ef2c1bda5dfcbdd7a57e9a7d2ed36318e31ac7df48bfb46f235d", size = 141757, upload-time = "2026-12-01T09:38:25.128Z" },
 ]
 
 [[package]]
 name = "opentelemetry-semantic-conventions"
-version = "0.67b1"
+version = "0.66b3"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
 dependencies = [
     { name = "opentelemetry-api" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/5d/e3/0ca58e5de2e369d4291772ec05cb7e1693dc1348e0639a4244c0d0409b15/opentelemetry_semantic_conventions-0.67b1.tar.gz", hash = "sha256:5df8882bf844fb44d1a8e9be1ac71264fbb8a810e3a88bc677677f486c8e6208", size = 163101, upload-time = "2026-12-04T21:26:17.469Z" }
+sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/d2/ff/08876dfc061b409df59330f31bdb1e22d274d75507ef29f0b2c867297ba9/opentelemetry_semantic_conventions-0.66b3.tar.gz", hash = "sha256:4577d01d9310ac84eba75eee1a5d8ed8ba98c5381606b5eed8d463a095971fb1", size = 150247, upload-time = "2026-12-01T09:38:42.473Z" }
 wheels = [
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/86/79/f9dd026aae9d361774fcf697c8494dd89f9817636bbccb23bc884ef92f02/opentelemetry_semantic_conventions-0.67b1-py3-none-any.whl", hash = "sha256:d791e8a68949c606b1e47c0eaadca2ea7e100923852e7cd0d2957f5c6b46b19c", size = 223065, upload-time = "2026-12-04T21:26:01.74Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/56/02/93ab0d1dafa60c7bb240cfe9db479e7052c189b191c8fdc70c247597485c/opentelemetry_semantic_conventions-0.66b3-py3-none-any.whl", hash = "sha256:49efda5c92de23ea4e4b52307ec920eebbcab5b77a1b036321371f5a6f75f005", size = 206280, upload-time = "2026-12-01T09:38:26.043Z" },
 ]
 
 [[package]]

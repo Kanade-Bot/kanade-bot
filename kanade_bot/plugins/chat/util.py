@@ -38,7 +38,27 @@ def get_ban_list(ban_type: BanType, platform: PlatformType):
     return set()
 
 
+QQ_OFFICIAL_BOT_UIN_RANGES = [
+    (3328144510, 3328144510),
+    (2854196301, 2854216399),
+    (66600000, 66600000),
+    (3889000000, 3889999999),
+    (4010000000, 4019999999),
+]
+
+
 def is_banned(id: str, ban_type: BanType, platform: PlatformType) -> bool:
+    """检查指定 ID 是否在指定平台的黑名单中"""
+    # 禁止官方 QQ 机器人账号触发本Bot
+    if platform == "onebot" and ban_type == "user":
+        try:
+            uin = int(id)
+            for start, end in QQ_OFFICIAL_BOT_UIN_RANGES:
+                if start <= uin <= end:
+                    return True
+        except ValueError:
+            pass
+
     return id in get_ban_list(ban_type, platform)
 
 

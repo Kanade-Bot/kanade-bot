@@ -30,6 +30,7 @@ from ..agent.proactive import proactive_runtime
 from ..config import cfg
 from ..deliver import parse_reply_messages, send_messages, workspace_root_of
 from ..matcher import chat, chat_monitor
+from ..to_me import chat_message
 from ..util import group_id_of, is_banned, make_turn_biller
 
 require("crystal")
@@ -82,6 +83,10 @@ async def send_message_in_chunks(
     bot: Bot,
     event: Event,
 ):
+    # 上游适配器会删掉开头 / 结尾的 @机器人、剥掉开头的昵称；进入聊天的消息保留原始
+    # 内容（让模型看到自己被点名），所以在解析消息前换回原始消息
+    if isinstance(event, OneBotMessageEvent):
+        event.message = chat_message(event)
     message = event.get_message()
     onebot = bot if isinstance(bot, OneBot) else None
     prompt, attachments = await parse_message_for_ai(event, onebot)
@@ -160,31 +165,23 @@ async def send_message_in_chunks(
         await matcher.finish("没有收到任何回复，请稍后再试")
 
 
-def should_reply_event(event: Event) -> bool:
-    """确定是否应该回复事件
-
-    不回复情况：
-
-    - 用户或群聊在聊天黑名单中
-    - 修改adapter-onebot实现
-      - 群聊中引用了Bot的消息，但是没有@Bot或以Bot名称开头
-      - 私聊中没有以Bot名称开头
-    """
+def is_banned_event(event: Event) -> bool:
+    """事件来源的群或发送者是否在聊天黑名单中"""
     # 确定平台类型
     platform = get_platform_type(event)
 
     # 检查群聊是否在聊天黑名单中
     if (group_id := group_id_of(event)) and is_banned(group_id, "group", platform):
-        return False
+        return True
 
     # 检查用户是否在聊天黑名单中
     user_id: str = event.get_user_id()
-    return not (user_id and is_banned(user_id, "user", platform))
+    return bool(user_id and is_banned(user_id, "user", platform))
 
 
 @chat.handle()
 async def handle_chat(bot: Bot, event: OneBotMessageEvent | ConsoleMessageEvent):
-    if not should_reply_event(event):
+    if is_banned_event(event):
         return
 
     key = HandlerKeyEnum.CHAT

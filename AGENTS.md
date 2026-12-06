@@ -76,6 +76,7 @@ plugins/chat/
 ├── config/           # 按域拆分，__init__ 汇总导出（from ..config import cfg）
 ├── memes/            # 表情包语义检索（index/embedding/tagging）
 ├── deliver.py        # 分段投递（markdown 图片/表情包/代码块/合并转发）
+├── to_me.py          # OneBot 点名判定与聊天消息还原（硬性约定 9）
 └── agent/
     ├── manager.py    # Agent 装配与会话管理入口（ChatSessionManager）；
     │                 #   prompt / vision / memory / schedule 等同级模块
@@ -141,6 +142,13 @@ finally 轮末压缩 + 落库（`persist_run`）。逐步细节见 `AGENT_DESIGN
 7. 子包内相对导入指向 chat 配置是**三级** `...config`（`..config` 会解析错）
 8. 新增 `manager.py`/`runtime.py` 导入时，同步 `tests/chat/test_sandbox_fonts.py`
    的假包桩（kchat.agent.*），否则收集报 ImportError
+9. **OneBot 消息的点名判定以 `kanade_bot/plugins/chat/to_me.py` 为准**（chat 插件自己的语义：
+   任意位置 @机器人 / 昵称开头；基于 `original_message` 判定，不用框架默认的 to_me）：
+   `chat` 与 `chat_monitor` 的 matcher 规则必须共用 `is_addressed_to_me`（一正一反）——
+   `chat_monitor`（priority 3）先于 `chat`（100000）匹配，判定只放在 handler 里会让
+   未点名消息进不了缓冲区与主动回复流水线；不要改回 `nonebot.rule.to_me()`。进入聊天
+   的消息由 `chat_message` 给出、`send_message_in_chunks` 写回 `event.message`（只去掉
+   开头的 reply 段）→ `AGENT_DESIGN.md` §3.1
 
 ## 测试套路
 
@@ -153,6 +161,8 @@ finally 轮末压缩 + 落库（`persist_run`）。逐步细节见 `AGENT_DESIGN
   要用 `sys.modules["kanade_bot.plugins.chat.agent.manager"]` 取
 - 绕开插件链的单测用假包链（`kchat.agent.__path__=[真实目录]` + sys.modules 桩），
   先例见 `tests/chat/test_mirage_backend.py` / `test_pai_agent.py`
+- 被测模块自身没有相对导入时，直接按文件路径加载即可（`spec_from_file_location`），
+  先例见 `tests/chat/test_first_request_free.py` / `test_to_me.py`
 - driver 用 `~fastapi`（`~none` 没有 app，localstore 会 assert 失败）
 - `FunctionModel` 测试模型会合成 usage 锚点：断言 output 只能 >0；触发在线压缩
   须显式压低 online_valve_fraction

@@ -1,28 +1,32 @@
 from nonebot import on_command, on_message, require
+from nonebot.adapters import Event
 from nonebot.adapters.console.event import PrivateMessageEvent
 from nonebot.adapters.onebot.v11.permission import PRIVATE
-from nonebot.params import EventToMe
 from nonebot.permission import SUPERUSER
-from nonebot.rule import to_me
+
+from .to_me import is_addressed_to_me
 
 require("command_counter")
 from kanade_bot.plugins.command_counter import register_matcher
 
+# 点名判定（任意位置 @机器人 / 昵称开头）必须由 chat 与 chat_monitor 共用：
+# chat_monitor（priority 3）先于 chat（priority 100000）匹配，未点名的消息要在规则层
+# 就被 chat_monitor 接住，进缓冲区与主动回复流水线
 chat = on_message(
-    rule=to_me(),
+    rule=is_addressed_to_me,
     priority=100000,
     block=True,
 )
 
 
-def not_to_me(to_me: bool = EventToMe()):
-    """匹配与机器人无关的消息"""
-    return not to_me
+def not_addressed_to_me(event: Event) -> bool:
+    """匹配未点名机器人的消息（`is_addressed_to_me` 的反面）"""
+    return not is_addressed_to_me(event)
 
 
-# 用于监听非@消息并将其添加到会话缓冲区，以便在下一次@消息时一起发送给模型
+# 用于监听未点名消息并将其添加到会话缓冲区，以便在下一次点名消息时一起发送给模型
 chat_monitor = on_message(
-    rule=not_to_me,
+    rule=not_addressed_to_me,
     priority=3,
     block=False,
 )

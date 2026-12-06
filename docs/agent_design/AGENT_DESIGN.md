@@ -39,14 +39,15 @@ Agent 框架采用 **Pydantic AI**（`pydantic-ai-slim[mcp,openai]` + `pydantic-
 | `vision.py` / `schedule.py` | 图片转述子 agent；定时任务存储与触发 |
 | `proactive/` | 主动回复：`runtime`（编排与统计）、`gate`（决策 Agent 构建）、`gate_history`（决策消息历史）、`windows`（时段概率）、`debounce`（防抖）、`executor`（主动回复执行）（见 `PROACTIVE_DESIGN.md`） |
 
-插件顶层（接口与共享设施）：`matcher.py`（全部 matcher集中定义）+ `handler/`（按命令域拆分的处理器：`chat_flow` 被动回复编排与回复资格判定、`session`/`task`/`ban`/`proactive`/`meme`）；`config/`（按域拆分的配置包）；`memes/`（表情包语义检索子系统）；`deliver.py`（分段投递）、`rag.py`、`util.py`（轮次计费回调、黑名单判定与群 ID 提取）。
+插件顶层（接口与共享设施）：`matcher.py`（全部 matcher集中定义）+ `handler/`（按命令域拆分的处理器：`chat_flow` 被动回复编排与回复资格判定、`session`/`task`/`ban`/`proactive`/`meme`）；`config/`（按域拆分的配置包）；`memes/`（表情包语义检索子系统）；`deliver.py`（分段投递）、`rag.py`、`util.py`（轮次计费回调、黑名单判定与群 ID 提取）、`to_me.py`（OneBot 点名判定与聊天消息还原，见 §3.1）。
 
 ## 3. 一轮对话的生命周期
 
 ```
 适配器事件
-  → matcher.py 规则匹配（to_me 进被动通道；非 to_me 进消息缓冲区与主动回复流水线）
-  → handler/chat_flow.py：黑名单判定 → 水晶计费检查 → send_message_in_chunks
+  → matcher.py 规则匹配（点名机器人的消息进被动通道；未点名的进消息缓冲区与主动回复
+    流水线。OneBot 消息的点名判定见 §3.1，不是框架默认的 to_me）
+  → handler/chat_flow.py：点名判定 → 黑名单判定 → 水晶计费检查 → send_message_in_chunks
   → chat_manager.get_session(sid) → ChatSession.send_and_wait（异步生成器，逐条 yield 助手消息）
       1. 获取每会话 asyncio.Lock；群聊会话在此锁内切换记忆作用域到当前发送者
       2. 组装输入：RAG 检索片段 + 消息缓冲区 + 引用消息 + 系统通知 + 时间行，各来源作为独立的文本内容部分（`list[UserContent]`）随图片一起发送
@@ -59,6 +60,40 @@ Agent 框架采用 **Pydantic AI**（`pydantic-ai-slim[mcp,openai]` + `pydantic-
 ```
 
 流式消费的三个关键点：产出粒度是 `PartEndEvent`（整条助手消息，token 级 delta 不外发）；无应用层超时——模型可长时间推理或执行工具而不输出事件，首字与流内间隔由网络层（HTTP client 的 read timeout）兜底；异常/取消终止的运行同样落库已完成的消息（悬空的工具调用由 pydantic-ai 在下一轮请求前自动补全合成返回），且任何退出路径都保证消息缓冲区清空与会话锁释放（调用方需 `aclosing` 包裹生成器）。
+
+### 3.1 点名判定（to_me 语义）
+
+`chat` 与 `chat_monitor` 的分流依据不是框架默认的 `event.to_me`，而是
+`kanade_bot/plugins/chat/to_me.py` 的 `is_addressed_to_me`（`chat` 的规则是它，`chat_monitor`
+的规则是它的反面；进 handler 后只剩黑名单检查）。OneBot v11 消息的判定规则：
+
+| 消息 | 是否点名 |
+| --- | --- |
+| 任意会话：任意位置有 @机器人 | 是 |
+| 仅引用机器人消息，没有 @机器人 | 否 |
+| 任意会话：以昵称（nonebot `nickname` 配置）开头 | 是 |
+| 私聊：其余消息 | 否 |
+
+- **不用框架 `event.to_me` 的原因**：上游适配器把私聊消息、引用机器人消息也标成
+  to_me，@机器人 只看开头和结尾（查到就删掉），还会剥掉开头的昵称。本项目要求 @机器
+  人在任意位置都算点名、私聊与引用不算对话，且进入聊天的消息保留原始内容。实现上利
+  用 `OneBotMessageEvent.original_message`（`handle_event()` 改写前的原始消息）在进程
+  内判定，不需要改适配器（2026-12 之前靠 fork 适配器）。判定只读
+  `original_message` 与适配器已取回的 `event.reply`，不改 `event`。
+- **为什么落在规则层**：`chat_monitor`（priority 3）先于 `chat`（priority 100000）
+  匹配。判定只放在 handler 里的话，被上游标成 to_me 的未点名消息既得不到
+  被动回复，也进不了 `chat_monitor`——不进缓冲区与主动回复流水线。
+- **聊天消息还原**：进入聊天（`send_message_in_chunks`）时，`chat_message(event)` 给出
+  原始消息只去掉开头 reply 段后的样子，@机器人、@别人 与开头的昵称都保留；引用内容由
+  `event.reply` 单独渲染。`send_message_in_chunks` 用它替换 `event.message`，不看适配器
+  把消息改成了什么样，前提是进入 `chat` 前没有其他插件改写 `event.message`（当前装的
+  插件都不改）。其他插件看到的仍是上游处理后的消息与 `event.to_me`，不受影响。
+- **昵称判定与引用时自动带上的 @**：QQ 客户端引用别人时会在 reply 段后自动加一个
+  @被引用者。它不算消息内容，昵称判定跳过它再看后面的文本（与适配器一致），否则
+  「引用别人再喊昵称」触发不了；但消息里这个 @ 保留。
+- **与上游的耦合**：生产代码不重放适配器的算法，只认 `original_message` 与适配器取回
+  的 `event.reply`。
+  `tests/chat/test_to_me.py` 用参考实现比对已安装适配器的产出，上游改算法时先在那里报。
 
 ## 4. 核心设计决策
 
@@ -103,6 +138,7 @@ kanade_bot/plugins/chat/
 ├── config/                     # 按域拆分的配置包（__init__ 汇总再导出）
 ├── memes/                      # 表情包语义检索子系统（索引/打标/embedding）
 ├── deliver.py                  # 分段投递（被动回复与主动发送共用）
+├── to_me.py                    # OneBot 点名判定与聊天消息还原（§3.1）
 ├── rag.py / util.py
 └── agent/                      # 见 §2 职责表（session/history/sandbox/tools/proactive/...）
 kanade_bot/utils/pai_runtime.py # 模型层（实例缓存、ModelSettings、续写提示）
