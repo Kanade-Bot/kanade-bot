@@ -7,8 +7,16 @@ from nonebot.adapters import Event
 
 from kanade_bot.utils.session import extract_session_info_sync
 
+from ..agent.first_request_free import first_request_free
 from ..agent.manager import chat_manager
-from ..matcher import chat_compact, chat_interrupt, chat_reset, chat_stats, chat_workspace_clear
+from ..matcher import (
+    chat_compact,
+    chat_free_all,
+    chat_interrupt,
+    chat_reset,
+    chat_stats,
+    chat_workspace_clear,
+)
 
 
 @chat_reset.handle()
@@ -133,3 +141,22 @@ async def handle_chat_stats(event: Event):
         lines.append("工作区：未启用沙箱或工作区为空")
 
     await chat_stats.finish("\n".join(lines))
+
+
+@chat_free_all.handle()
+async def handle_chat_free_all(event: Event):
+    """SUPERUSER：给所有已有会话库的会话各登记一个「下一次模型请求免费」名额"""
+    try:
+        session_ids = chat_manager.store.registry.existing_conv_ids()
+    except Exception as e:
+        logger.opt(exception=e).warning("扫描会话数据库目录失败")
+        await chat_free_all.finish(f"登记首请求免费名额失败：{e}")
+    first_request_free.arm_all(session_ids)
+    logger.info(f"批量登记首请求免费名额：{len(session_ids)}个会话（操作者 {event.get_user_id()}）")
+    if not session_ids:
+        await chat_free_all.finish("没有找到任何会话数据库，未登记名额")
+    await chat_free_all.finish(
+        f"已为 {len(session_ids)} 个会话登记首请求免费名额，"
+        "每个会话的下一次模型请求不扣水晶。\n"
+        "名额只保存在内存中，Bot 重启后失效"
+    )

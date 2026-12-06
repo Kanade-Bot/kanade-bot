@@ -21,6 +21,9 @@ _BLOB_CACHE_MAX_BYTES = 128 * 1024 * 1024
 _SAFE_CONV_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 """会话 ID 可直接作为文件名时的形态"""
 
+_HASHED_NAME_RE = re.compile(r"^[0-9a-f]{64}$")
+"""会话 ID 含非安全字符时的库文件名形态（sha256 十六进制摘要）"""
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -185,3 +188,21 @@ class ConvDBRegistry:
                 db = _ConvDB(self.db_path(conv_id))
                 self._convs[conv_id] = db
             return db
+
+    def existing_conv_ids(self) -> list[str]:
+        """磁盘上已有会话库文件的会话 ID（字典序；只扫描目录，不打开数据库）
+
+        安全命名的会话 ID 即文件名。哈希命名的会话无法从文件名还原：经本进程
+        已路由的会话反查，本进程尚未路由过的不在返回值里。WAL 伴生文件
+        （`-wal` / `-shm`）不另计。
+        """
+        with self._lock:
+            routed = {db.db_path.name: conv_id for conv_id, db in self._convs.items()}
+        conv_ids: list[str] = []
+        for path in self.root.glob("*.sqlite3"):
+            conv_id = routed.get(path.name)
+            if conv_id is None and not _HASHED_NAME_RE.fullmatch(path.stem):
+                conv_id = path.stem
+            if conv_id is not None:
+                conv_ids.append(conv_id)
+        return sorted(conv_ids)

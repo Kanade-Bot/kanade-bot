@@ -115,6 +115,32 @@ class FirstRequestFreeCapabilityTest(unittest.IsolatedAsyncioTestCase):
         await self._fire(ctx, resp(input_tokens=700))
         self.assertEqual(ctx.deps.waived_usage.input_tokens, 100)
 
+    async def test_arm_all_registers_each_session(self):
+        """批量登记：每个会话各得一个名额，互不消耗"""
+        self.cap.arm_all(["g1", "g2", "g3"])
+        self.assertEqual(
+            {s for s in ("g1", "g2", "g3") if self.cap.is_armed(s)}, {"g1", "g2", "g3"}
+        )
+
+        ctx = make_ctx(session_id="g2")
+        await self._fire(ctx, resp(input_tokens=400))
+        await self._fire(ctx, resp(input_tokens=700))
+
+        self.assertEqual(ctx.deps.waived_usage.input_tokens, 400, "g2 只免第一条")
+        self.assertTrue(self.cap.is_armed("g1"), "其它会话的名额不受影响")
+        self.assertTrue(self.cap.is_armed("g3"), "其它会话的名额不受影响")
+
+    async def test_arm_all_does_not_stack_on_armed_session(self):
+        """已持有名额的会话被再次批量登记：仍只免一次"""
+        self.cap.arm("g1")
+        self.cap.arm_all(["g1", "g2"])
+        ctx = make_ctx()
+        await self._fire(ctx, resp(input_tokens=1000))
+        await self._fire(ctx, resp(input_tokens=700))
+
+        self.assertEqual(ctx.deps.waived_usage.input_tokens, 1000)
+        self.assertTrue(self.cap.is_armed("g2"))
+
     async def test_sessions_are_independent(self):
         """名额按会话隔离：其它会话的请求不消耗本会话名额"""
         self.cap.arm("g1")

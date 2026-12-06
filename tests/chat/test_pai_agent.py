@@ -804,6 +804,32 @@ class SessionStoreTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.store.count("c1"), 0)
         self.assertEqual(await self.store.load("c1"), [])
 
+    async def test_existing_conv_ids_lists_sessions_with_db_file(self):
+        """磁盘上有库文件的会话：写过消息的、只建过库的、清空过的都在"""
+        self.assertEqual(self.store.registry.existing_conv_ids(), [], "目录尚不存在")
+        await self.store.append("c1", make_history(2))
+        await self.store.count("c2")  # 只建库、未写消息
+        await self.store.append("c3", make_history(2))
+        await self.store.clear("c3")  # 清空消息不删库文件
+        self.assertEqual(self.store.registry.existing_conv_ids(), ["c1", "c2", "c3"])
+
+    async def test_existing_conv_ids_ignores_sidecars_and_stray_files(self):
+        """WAL 伴生文件与其它文件不算会话库"""
+        await self.store.append("c1", make_history(2))
+        for name in ("c1.sqlite3-wal", "c1.sqlite3-shm", "c2.sqlite3.bak", "notes.txt"):
+            (self.store.root / name).touch()
+        self.assertEqual(self.store.registry.existing_conv_ids(), ["c1"])
+
+    async def test_existing_conv_ids_resolves_hashed_names_only_when_routed(self):
+        """哈希命名的会话 ID 无法从文件名还原：本进程路由过的可反查，否则不返回"""
+        hashed_id = "console/private/测试者"  # 含非安全字符，库文件名是 sha256 摘要
+        await self.store.append(hashed_id, make_history(1))
+        await self.store.append("c1", make_history(1))
+        self.assertEqual(self.store.registry.existing_conv_ids(), ["c1", hashed_id])
+
+        # 模拟重启后的进程：路由表为空，摘要文件名还原不出会话 ID
+        self.assertEqual(SessionStore(self.store.root).registry.existing_conv_ids(), ["c1"])
+
 
 # ===== 图片外置与还原（blob 存储） =====
 
@@ -1949,7 +1975,9 @@ class FirstRequestFreeTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = SessionStore(Path(self.tmp.name) / "sessions")
 
-    def _make_session(self, script: list[tuple[ModelResponse, RequestUsage]]) -> ChatSession:
+    def _make_session(
+        self, script: list[tuple[ModelResponse, RequestUsage]], conv_id: str = "c1"
+    ) -> ChatSession:
         """与 SessionCacheStatsTest 同构的最小 ChatSession，额外挂载免费名额 capability"""
         recorder = compaction_mod.build_compaction_capability(NOOP_PARAMS)
         agent = Agent(
@@ -1967,17 +1995,44 @@ class FirstRequestFreeTest(unittest.IsolatedAsyncioTestCase):
             sandbox_manager=None,
             memory_store=None,
         )
-        return ChatSession("c1", manager=mgr)
+        return ChatSession(conv_id, manager=mgr)
 
-    async def _turn(self, session: ChatSession, prompt: str):
+    async def _turn(
+        self, session: ChatSession, prompt: str, info: SessionInfo = STATS_SESSION_INFO
+    ):
         """跑一轮被动语义的轮次，返回 on_usage 收到的（扣除豁免后的）usage"""
         billed = []
         async for _ in session.send_and_wait(
-            STATS_SESSION_INFO, prompt, bot_id="b1", on_usage=lambda u, p: billed.append(u)
+            info, prompt, bot_id="b1", on_usage=lambda u, p: billed.append(u)
         ):
             pass
         self.assertEqual(len(billed), 1)
         return billed[0]
+
+    async def test_arm_all_existing_sessions_waive_each_next_request(self):
+        """全员登记（「全员首请求免费」命令的组成）：有库的会话各自免下一条请求，无库的不受影响"""
+        s1 = self._make_session(
+            [
+                resp_usage("a1", input_tokens=500, cache_read_tokens=0),
+                resp_usage("a2", input_tokens=700, cache_read_tokens=0),
+            ]
+        )
+        s2 = self._make_session(
+            [resp_usage("b1", input_tokens=900, cache_read_tokens=0)], conv_id="c2"
+        )
+        await self._turn(s1, "问题1")  # 此刻只有 c1 有会话库
+
+        first_request_free.arm_all(self.store.registry.existing_conv_ids())
+
+        self.assertTrue(first_request_free.is_armed("c1"))
+        self.assertFalse(first_request_free.is_armed("c2"), "没有会话库的会话不在登记范围")
+        usage = await self._turn(s1, "问题2")
+        self.assertEqual(usage.input_tokens, 0)
+        self.assertFalse(first_request_free.is_armed("c1"), "名额应已兑现")
+
+        info_c2 = SessionInfo(session_id="c2", nickname="测试者", user_id="u2")
+        usage = await self._turn(s2, "问题1", info=info_c2)
+        self.assertEqual(usage.input_tokens, 900)
 
     async def test_no_freebie_without_arm(self):
         """未登记名额：全额计费，行为与改动前一致"""

@@ -85,6 +85,15 @@ chat_stats = on_command(
 )
 register_matcher(chat_stats, "会话统计")
 
+chat_free_all = on_command(
+    "全员首请求免费",
+    aliases={"free_all", "freeall"},
+    priority=2,
+    permission=SUPERUSER,
+    block=True,
+)
+register_matcher(chat_free_all, "全员首请求免费")
+
 decision_stats = on_command(
     "决策统计",
     aliases={"decision_stats", "decisionstats"},

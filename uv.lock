@@ -2052,7 +2052,7 @@ wheels = [
 
 [[package]]
 name = "kanade-bot"
-version = "6.9.2"
+version = "6.9.3"
 source = { virtual = "." }
 dependencies = [
     { name = "anyconfig" },
