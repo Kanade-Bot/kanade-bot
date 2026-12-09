@@ -162,7 +162,7 @@ def _load_schedule_module():
     # _execute 内延迟导入的模块
     util_mod = types.ModuleType("kchat.util")
     util_mod.is_banned = lambda *a, **k: False
-    util_mod.make_turn_biller = lambda *a, **k: lambda usage, produced: None
+    util_mod.make_request_biller = lambda *a, **k: lambda usage: None
     sys.modules["kchat.util"] = util_mod
 
     deliver_mod = types.ModuleType("kchat.deliver")

@@ -31,6 +31,7 @@ Agent 框架采用 **Pydantic AI**（`pydantic-ai-slim[mcp,openai]` + `pydantic-
 | `manager.py` | `ChatSessionManager`：共享运行时（Agent/存储/MCP/沙箱池/压缩配置）持有者、每会话 `ChatSession` 注册表、MCP 连接与缓冲区缓存生命周期钩子；调用方经 `get_session()` 持有会话对象 |
 | `session/` | `runtime.py`：`ChatSession`（每会话运行时状态与轮次编排 `send_and_wait`）；`input_build.py`：单一入口 `build_user_content`（文本各来源独立成 `list[UserContent]` 文本部分，取代旧 `$` 分隔拼接；图片按模型能力压缩/转述追加）/图片暂存沙箱；`stats.py`：工作区树形列表等统计辅助 |
 | `deps.py` | `ChatDeps`：单次运行绑定的本地上下文（会话/发送者、记忆作用域、沙箱句柄） |
+| `first_request_free.py` / `request_billing.py` | 首请求免费名额的登记与兑现；按请求结算（每个模型请求完成时把 usage 交给 `ChatDeps.on_usage`，见 §5） |
 | `history/` | `compaction.py` + `budget.py`：分层压缩策略、`RequestBudgetCapability`（动态 max_tokens）、轮末压缩与落库（见 `COMPACTION_DESIGN.md`）；`store.py`/`conv_db.py`/`gate_store.py`/`blobs.py`：append-only 会话数据库（主消息/marks/gate 表共享同一 `ConvDBRegistry`）与图片外置（见 `SESSION_STORE_DESIGN.md`） |
 | `memory.py` | 作用域隔离的长期记忆（见 `MEMORY_DESIGN.md`） |
 | `sandbox/` | mirage VFS + sandlock 沙箱：`hostenv`（Landlock/uv 检查与降级 wrapper）、`workspace`（`KanadeWorkspace` 与 capability）、`session`（常驻会话与 venv）、`manager`（沙箱池）（见 `SANDBOX_DESIGN.md`） |
@@ -39,7 +40,7 @@ Agent 框架采用 **Pydantic AI**（`pydantic-ai-slim[mcp,openai]` + `pydantic-
 | `vision.py` / `schedule.py` | 图片转述子 agent；定时任务存储与触发 |
 | `proactive/` | 主动回复：`runtime`（编排与统计）、`gate`（决策 Agent 构建）、`gate_history`（决策消息历史）、`windows`（时段概率）、`debounce`（防抖）、`executor`（主动回复执行）（见 `PROACTIVE_DESIGN.md`） |
 
-插件顶层（接口与共享设施）：`matcher.py`（全部 matcher集中定义）+ `handler/`（按命令域拆分的处理器：`chat_flow` 被动回复编排与回复资格判定、`session`/`task`/`ban`/`proactive`/`meme`）；`config/`（按域拆分的配置包）；`memes/`（表情包语义检索子系统）；`deliver.py`（分段投递）、`rag.py`、`util.py`（轮次计费回调、黑名单判定与群 ID 提取）、`to_me.py`（OneBot 点名判定与聊天消息还原，见 §3.1）。
+插件顶层（接口与共享设施）：`matcher.py`（全部 matcher集中定义）+ `handler/`（按命令域拆分的处理器：`chat_flow` 被动回复编排与回复资格判定、`session`/`task`/`ban`/`proactive`/`meme`）；`config/`（按域拆分的配置包）；`memes/`（表情包语义检索子系统）；`deliver.py`（分段投递）、`rag.py`、`util.py`（按请求计费回调、黑名单判定与群 ID 提取）、`to_me.py`（OneBot 点名判定与聊天消息还原，见 §3.1）。
 
 ## 3. 一轮对话的生命周期
 
@@ -56,7 +57,7 @@ Agent 框架采用 **Pydantic AI**（`pydantic-ai-slim[mcp,openai]` + `pydantic-
       5. agent.run_stream_events：完整 agent 循环（含工具调用后继续生成）
       6. persist_run：新增消息与压缩事件 append-only 落库
       7. 轮末：压缩 / 摘要（compact_between_turns）
-  → 分段发送回平台；on_usage 回调计费
+  → 分段发送回平台；每个模型请求完成时结算计费（见 §5）
 ```
 
 流式消费的三个关键点：产出粒度是 `PartEndEvent`（整条助手消息，token 级 delta 不外发）；无应用层超时——模型可长时间推理或执行工具而不输出事件，首字与流内间隔由网络层（HTTP client 的 read timeout）兜底；异常/取消终止的运行同样落库已完成的消息（悬空的工具调用由 pydantic-ai 在下一轮请求前自动补全合成返回），且任何退出路径都保证消息缓冲区清空与会话锁释放（调用方需 `aclosing` 包裹生成器）。
@@ -116,8 +117,9 @@ Agent 框架采用 **Pydantic AI**（`pydantic-ai-slim[mcp,openai]` + `pydantic-
 - **截断续写**：`finish_reason == "length"` 时以一句续写提示继续，单轮最多 5 次；续写历史已入库，回退点不受影响
 - **无应用层超时**：模型可能长时间推理或执行工具而不输出事件，首字与流内间隔由网络层（HTTP client 的 read timeout）兜底，应用层不对流事件间隔计时
 - **异常终止落库**：网络错误/手动中断等异常终止的运行同样把已完成的消息（含工具往返）落库，下一轮用户请求从断点继续，而非整轮丢弃
-- **用量回调**：仅轮次正常结束时回调 `on_usage`（累计含重发与续写），供计费与统计
-- **重置/压缩后首请求免费**：重置与压缩都会改写会话历史，之后的第一条模型请求前缀缓存必然未命中、按全量输入计费。`first_request_free` capability（`agent/first_request_free.py`，挂在主 Agent 上）按会话维护待兑现的免费名额，五个登记点：会话重置、手动压缩、轮末自动压缩、请求前字节预算压缩、run 内应急压缩（`RecordingCompaction.on_compacted` 回调）。登记后下一次模型请求在 `after_model_request` 兑现（单次 HTTP 请求粒度）：该次请求的 usage 计入轮内 `deps.waived_usage`，轮末 `on_usage` 收到的计费量已扣除豁免部分；全轮被抵扣为空时免单（`has_billable_usage`）。名额为进程内内存态：跨轮保留直至兑现，多次登记幂等（同一会话仍只免一次）；主动回复轮本身不计费，但同样兑现名额（严格意义的第一条模型请求，不分被动/定时/主动触发线）。除上述五个自动登记点外，SUPERUSER 命令「全员首请求免费」做一次性全量登记：`ConvDBRegistry.existing_conv_ids` 扫描会话库目录（只列目录，不打开数据库），每个已有库文件的会话经 `arm_all` 各得一个名额，登记时没有库文件的会话不在其列；用于需要给全体存量会话发放名额的运维场景（如更换提供方之后）。名额与自动登记的同路兑现，同样只在进程内存，重启即丢
+- **按请求计费**：计费单位是单个模型请求（HTTP 请求粒度），不是一轮对话。`request_billing` capability（`agent/request_billing.py`）在每次模型请求完成时把该次请求的 usage 交给 `deps.on_usage`，由 `util.make_request_biller` 结算（被动回复与定时任务唤醒传入；峰谷按轮次开始时刻判定）。工具调用后的后续请求、截断续写、框架重发各算一次，请求完成即结算，之后轮次异常或被中断也不回滚——按次计费模式（费率全 0、抬高 `min_cost`）要的是每个请求都收费，推迟到轮末结算会让中途失败或被中断的轮次免费消耗任意多的请求。不结算的请求：首请求免费名额兑现的那次（见下条）；空响应（没有文本也没有工具调用，模型没给出任何产出）；未完成的请求（在途时轮次异常或中断，框架不触发钩子）。主动回复轮不传回调，整轮不计费。已知限制：钩子由框架侧任务驱动，投递方在收到某请求的最后一个事件后、还没让出事件循环就中止消费时，该请求不结算
+- **不经请求钩子的用量**：run 内应急压缩的摘要请求把 usage 并入运行总 usage，不经过 `after_model_request`。逐请求结算会漏掉它，`request_billing` 因此在 `after_run` 把「运行总 usage − 各响应 usage」的差额合并成一笔结算（按次模式下算一次）。请求前字节预算压缩、轮末压缩、手动压缩使用 `compact_now` 的独立 usage，不计费
+- **重置/压缩后首请求免费**：重置与压缩都会改写会话历史，之后的第一条模型请求前缀缓存必然未命中、按全量输入计费。`first_request_free` capability（`agent/first_request_free.py`，挂在主 Agent 上）按会话维护待兑现的免费名额，五个登记点：会话重置、手动压缩、轮末自动压缩、请求前字节预算压缩、run 内应急压缩（`RecordingCompaction.on_compacted` 回调）。登记后下一次模型请求在 `after_model_request` 兑现（单次 HTTP 请求粒度）：该次请求的 usage 计入轮内 `deps.waived_usage` 留痕，且不进入计费回调——`request_billing` 在名额登记器之后挂载（钩子逆序、先于豁免执行），看到未兑现的名额就跳过该请求（见上条）。名额为进程内内存态：跨轮保留直至兑现，多次登记幂等（同一会话仍只免一次）；主动回复轮本身不计费，但同样兑现名额（严格意义的第一条模型请求，不分被动/定时/主动触发线）。除上述五个自动登记点外，SUPERUSER 命令「全员首请求免费」做一次性全量登记：`ConvDBRegistry.existing_conv_ids` 扫描会话库目录（只列目录，不打开数据库），每个已有库文件的会话经 `arm_all` 各得一个名额，登记时没有库文件的会话不在其列；用于需要给全体存量会话发放名额的运维场景（如更换提供方之后）。名额与自动登记的同路兑现，同样只在进程内存，重启即丢
 
 ## 6. 子 Agent 与生态
 
@@ -125,7 +127,7 @@ chat 主 agent 之外还有四个独立 `Agent` 实例共用 `pai_runtime` 模�
 
 “被动应答”之外有两条主动出口，都不经过 matcher 事件：
 
-- **定时任务**（`schedule.py`）：agent 经 `schedule_task` 工具创建一次性定时任务，任务持久化为 JSON，重启恢复、过期跳过。到点由 APScheduler 回调以系统通知唤醒会话运行一轮，回复经 `deliver` 主动发回原会话。目标会话已拉黑或创建者水晶余额为负则不唤醒直接放弃；触发失败有限重试，耗尽丢弃；唤醒的运行按实际 usage 向创建者计费。用户命令「任务列表 / 取消任务」可查询与取消。
+- **定时任务**（`schedule.py`）：agent 经 `schedule_task` 工具创建一次性定时任务，任务持久化为 JSON，重启恢复、过期跳过。到点由 APScheduler 回调以系统通知唤醒会话运行一轮，回复经 `deliver` 主动发回原会话。目标会话已拉黑或创建者水晶余额为负则不唤醒直接放弃；触发失败有限重试，耗尽丢弃；唤醒的运行逐请求向创建者计费。用户命令「任务列表 / 取消任务」可查询与取消。
 - **主动回复**（`proactive/`）：旁观群消息，经防抖 → 退避 → 时段概率闸 → LLM 决策后，以空 prompt + 消息缓冲区运行一轮并主动发回（决策、防重判与计费语义见 `PROACTIVE_DESIGN.md`）。
 
 ## 7. 代码地图

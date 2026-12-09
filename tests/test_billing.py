@@ -50,13 +50,13 @@ class TestIsPeakHours:
 
 
 class TestHasBillableUsage:
-    """是否存在可计费内容：全轮被豁免抵扣为空时免单的判定"""
+    """是否存在可计费内容：usage 为空时跳过计费的判定"""
 
     def test_default_empty(self):
         assert has_billable_usage(RunUsage()) is False
 
-    def test_zeroed_after_waiver(self):
-        # 首请求免费全额抵扣后的形态：input/output 均为 0
+    def test_zeroed_usage(self):
+        # 模型未回报 usage 的形态：input/output 均为 0
         assert has_billable_usage(RunUsage(input_tokens=0, output_tokens=0)) is False
 
     def test_input_only(self):
@@ -66,8 +66,30 @@ class TestHasBillableUsage:
         assert has_billable_usage(RunUsage(output_tokens=1)) is True
 
     def test_fully_cached_input_still_billable(self):
-        # 全缓存命中的输入仍视为有可计费内容（维持单轮最低消耗语义）
+        # 全缓存命中的输入仍视为有可计费内容（维持单次请求最低消耗语义）
         assert has_billable_usage(RunUsage(input_tokens=100, cache_read_tokens=100)) is True
+
+
+class TestFlatRatePerRequest:
+    """按次计费模式：费率全为 0、抬高 min_cost，则每个模型请求恒为 min_cost"""
+
+    config = TokenBillingConfig(
+        peak_input_per_1k=0,
+        peak_output_per_1k=0,
+        off_peak_input_per_1k=0,
+        off_peak_output_per_1k=0,
+        min_cost=5,
+    )
+
+    def test_any_usage_costs_min_cost(self):
+        usage = RunUsage(input_tokens=480_000, cache_read_tokens=400_000, output_tokens=3_000)
+        assert compute_token_cost(usage, self.config, peak=True) == 5
+        assert compute_token_cost(usage, self.config, peak=False) == 5
+
+    def test_zero_rates_without_min_cost_is_free(self):
+        config = self.config.model_copy(update={"min_cost": 0})
+        usage = RunUsage(input_tokens=1000, output_tokens=100)
+        assert compute_token_cost(usage, config, peak=True) == 0
 
 
 class TestComputeTokenCost:

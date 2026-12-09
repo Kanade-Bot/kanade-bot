@@ -149,6 +149,10 @@ finally 轮末压缩 + 落库（`persist_run`）。逐步细节见 `AGENT_DESIGN
    未点名消息进不了缓冲区与主动回复流水线；不要改回 `nonebot.rule.to_me()`。进入聊天
    的消息由 `chat_message` 给出、`send_message_in_chunks` 写回 `event.message`（只去掉
    开头的 reply 段）→ `AGENT_DESIGN.md` §3.1
+10. **capability 挂载顺序**：`after_model_request` 逆序执行（后挂载者先跑）。manager 的
+    `capabilities` 里按请求结算（`RequestBillingCapability`）必须排在 `first_request_free`
+    之后——它靠先于豁免钩子看到未兑现的名额来跳过被豁免的请求。测试用的 Agent 是自行
+    拼装的，改 manager 里的顺序不会被测试拦住 → `AGENT_DESIGN.md` §5
 
 ## 测试套路
 
@@ -165,7 +169,8 @@ finally 轮末压缩 + 落库（`persist_run`）。逐步细节见 `AGENT_DESIGN
   先例见 `tests/chat/test_first_request_free.py` / `test_to_me.py`
 - driver 用 `~fastapi`（`~none` 没有 app，localstore 会 assert 失败）
 - `FunctionModel` 测试模型会合成 usage 锚点：断言 output 只能 >0；触发在线压缩
-  须显式压低 online_valve_fraction
+  须显式压低 online_valve_fraction（要真的走到 LLM 摘要档，还得设 summary_target_fraction，
+  并把 summary_keep_messages 调小到保留尾部之外有可摘要的历史）
 - 涉及渲染的测试需 `render={"provider":"playwright","startup":"off",
   "provider_config":{"skip_browser_install":True,...}}`，否则会尝试 sudo 装系统依赖
 
@@ -181,7 +186,7 @@ finally 轮末压缩 + 落库（`persist_run`）。逐步细节见 `AGENT_DESIGN
   `uv run python -c "import bot; from pathlib import Path;
   env,cfg=bot.load_configs(Path(bot.__file__).parent); cfg['generate_schemas']=True;
   bot.init_nonebot(env=env,**cfg); bot.register_adapters_and_load_plugins();
-  bot.register_other_configs_and_generate_schema()"`（勿调 nonebot.run()）
+  bot.register_configs_and_generate_schema()`（勿调 nonebot.run()）
 
 ## 代码风格
 

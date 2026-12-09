@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 
 from pydantic_ai import RunUsage
 
+from kanade_bot.utils.billing import UsageCallback
 from kanade_bot.utils.session import SessionInfo
 
 from .memory import MemoryContext, MemoryStore
@@ -31,7 +32,13 @@ class ChatDeps:
     """沙箱工作区根的绝对路径"""
 
     waived_usage: RunUsage = field(default_factory=RunUsage)
-    """本轮被豁免计费的usage：重置/压缩后首请求免费额度在本轮内累计，轮末从计费量中扣除"""
+    """本轮被豁免计费的usage：首请求免费额度兑现的请求累计；逐请求结算后不参与扣减，仅作留痕"""
+
+    on_usage: UsageCallback | None = None
+    """按请求结算回调：每个模型请求完成时由 `RequestBillingCapability` 调用；`None` 表示本次运行不结算"""
+
+    response_usage: RunUsage = field(default_factory=RunUsage)
+    """当前run内经请求钩子看到的响应usage累计（每个run开始时重置），供结算不经钩子的用量（run内应急压缩的摘要请求）"""
 
     extra: dict = field(default_factory=dict)
     """扩展数据槽"""

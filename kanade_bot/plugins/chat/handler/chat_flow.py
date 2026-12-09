@@ -31,7 +31,7 @@ from ..config import cfg
 from ..deliver import parse_reply_messages, send_messages, workspace_root_of
 from ..matcher import chat, chat_monitor
 from ..to_me import chat_message
-from ..util import group_id_of, is_banned, make_turn_biller
+from ..util import group_id_of, is_banned, make_request_biller
 
 require("crystal")
 from kanade_bot.plugins.crystal import (
@@ -113,8 +113,8 @@ async def send_message_in_chunks(
         )
 
     turn_start = asia_shanghai_now()
-    # 轮次正常结束时按实际usage计费（有文本产出才扣费，峰谷按本轮用户消息时间判定）
-    bill_usage = make_turn_biller(get_platform_type(event), event.get_user_id(), turn_start)
+    # 每个模型请求完成时按该次usage计费一次（峰谷按本轮用户消息时间判定）
+    bill_usage = make_request_biller(get_platform_type(event), event.get_user_id(), turn_start)
 
     replied = False
     try:

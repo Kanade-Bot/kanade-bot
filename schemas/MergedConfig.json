@@ -1917,7 +1917,7 @@
         },
         "min_cost": {
           "default": 1,
-          "description": "单轮最低消耗水晶数",
+          "description": "单次模型请求最低消耗水晶数",
           "title": "Min Cost",
           "type": "integer"
         }

@@ -62,17 +62,18 @@ def is_banned(id: str, ban_type: BanType, platform: PlatformType) -> bool:
     return id in get_ban_list(ban_type, platform)
 
 
-def make_turn_biller(
+def make_request_biller(
     platform: PlatformType | None, user_id: str | None, turn_start: datetime
 ) -> UsageCallback:
-    """构造轮次计费回调：有文本产出且余下usage非空才扣费（扣费允许至负数）
+    """构造按请求计费回调：每收到一份usage就结算一次（扣费允许至负数）
 
-    被动回复与定时任务主动唤醒共用；峰谷按轮次开始时刻判定。重置/压缩后
-    首请求免费的豁免量已由调用方在传入前扣除，全轮被豁免抵扣为空时免单。
+    被动回复与定时任务主动唤醒共用；峰谷按轮次开始时刻判定。usage由
+    `RequestBillingCapability` 在每个模型请求完成时传来（首请求免费豁免的请求与
+    空响应不传），run内应急压缩的摘要用量在run结束时合并传一次。
     """
 
-    def bill(usage: RunUsage, produced: bool) -> None:
-        if not produced or not platform or not user_id:
+    def bill(usage: RunUsage) -> None:
+        if not platform or not user_id:
             return
         if not has_billable_usage(usage):
             return

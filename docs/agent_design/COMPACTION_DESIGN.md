@@ -63,7 +63,7 @@ DB 保留全量原始消息，压缩以事件（mark）形式落库、恢复时�
 - 可用输出低于 `MIN_OUTPUT_TOKENS`（4096）时抛 `ContextBudgetError`，阻止必然越界的请求发出。
 - **消息列表字节预算**：`estimate_message_list_bytes` 按 OpenAI 兼容 body 估算消息列表的文本 UTF-8、图片 base64 与 JSON 开销（不含工具 schema，实测与真实 `_map_messages` 误差约 0.2%）；超过 `message_list_byte_budget` 时抛 `ContextBudgetError`，由轮末/请求前摘要压缩兜底。DeepSeek 视觉内联请求体硬限制为 48 MiB，生产默认预算 44 MiB。
 - 摘要请求同样经 `summary_model_settings` 继承主模型设置并预留输出预算，预算不足直接失败而非发出截断的摘要。该设置是**既可读取又可调用**的 dict 子类（`_ResolvableModelSettings`）：pydantic-ai 逐请求调用它动态收缩 `max_tokens`；harness ≥0.78 另把它当普通设置读取 `max_tokens`，作为**分块摘要**的输入预算（窗口 − `max_tokens` − 指令：转录超窗时按工具配对边界切成多块，逐块增量更新同一份摘要）。未配置输出上限时预留「安全余量 + `SUMMARY_OUTPUT_RESERVE_TOKENS`（16,384）」——harness 的兜底预留（8,192）低于请求时的安全余量，满块输入会被解析器拒绝。纯函数形式的设置在 harness ≥0.78 读取 `max_tokens` 时抛 `AttributeError`，窗口一旦固化每次摘要必炸。
-- 分块摘要让全量复活的大会话能自愈，代价是多次大请求（本地副本演练：3998 条全量历史 3 次摘要请求压回 22 条）。用量口径：run 内（应急阀）触发的摘要并入本轮 usage，由触发者计费；请求前字节预算压缩与轮末压缩经 `compact_now` 使用独立的 usage，不计费。
+- 分块摘要让全量复活的大会话能自愈，代价是多次大请求（本地副本演练：3998 条全量历史 3 次摘要请求压回 22 条）。用量口径：run 内（应急阀）触发的摘要并入本轮 usage，不经模型请求钩子，由按请求结算在 run 结束时合并成一笔向触发者计费（见 `AGENT_DESIGN.md` §5）；请求前字节预算压缩与轮末压缩经 `compact_now` 使用独立的 usage，不计费。
 - 图片在进入模型输入/会话历史前由 `utils/image.compress_image` 缩放（长边 2048、JPEG q82）；动图与小图保持原样，压缩失败回退原图。
 
 ## 6. 压缩事件落库（persist_run）

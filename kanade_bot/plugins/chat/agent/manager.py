@@ -25,6 +25,7 @@ from .history import RequestBudgetCapability, SessionStore, build_compaction_cap
 from .history.gate_store import GateStore
 from .memory import MemoryStore
 from .prompt import ChatPrompt
+from .request_billing import RequestBillingCapability
 from .sandbox import SandboxManager, SandboxWorkspaceCapability
 from .schedule import scheduled_task_manager
 from .session import ChatSession
@@ -81,10 +82,13 @@ class ChatSessionManager:
         """MCP 工具集"""
         self.sandbox_manager: SandboxManager | None = None
 
+        # 挂载顺序即 after_model_request 的逆序执行顺序：按请求结算必须排在
+        # first_request_free 之后（先于豁免钩子看到未兑现的名额），见 RequestBillingCapability
         capabilities: list[AbstractCapability] = [
             self.compaction,
             self.request_budget,
             first_request_free,
+            RequestBillingCapability(first_request_free),
         ]
         if cfg.sandbox.enabled:
             self.sandbox_manager = SandboxManager()

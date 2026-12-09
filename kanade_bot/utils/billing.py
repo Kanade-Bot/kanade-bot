@@ -16,15 +16,15 @@ except ImportError:  # pragma: no cover - 依赖缺失时退化为仅按周末�
 PEAK_TIME_RANGES: tuple[tuple[time, time], ...] = ((time(9), time(12)), (time(14), time(18)))
 """高峰时段（左闭右开）：9:00-12:00、14:00-18:00（北京时间）"""
 
-type UsageCallback = Callable[[RunUsage, bool], None]
-"""轮次结束回调：`(累计usage, 是否有文本产出)`，供按Token计费的调用方扣费"""
+type UsageCallback = Callable[[RunUsage], None]
+"""模型请求用量回调：传入单个模型请求的usage，供按Token计费的调用方按请求结算"""
 
 
 def has_billable_usage(usage: RunUsage) -> bool:
     """是否存在可计费内容（有任何输入或输出token）
 
-    全轮计费usage被豁免额度抵扣为空（或模型未回报usage）时为 False，
-    调用方应跳过计费，而不是按单轮最低消耗收费。
+    usage为空（模型未回报usage）时为 False，调用方应跳过计费，
+    而不是按单次请求最低消耗收费。
     """
     return bool(usage.input_tokens or usage.output_tokens)
 
@@ -84,7 +84,7 @@ class TokenBillingConfig(AttrDocModel):
     """空闲时段 输出"""
 
     min_cost: int = 1
-    """单轮最低消耗水晶数"""
+    """单次模型请求最低消耗水晶数"""
 
 
 def compute_token_cost(
@@ -93,11 +93,11 @@ def compute_token_cost(
     *,
     peak: bool | None = None,
 ) -> int:
-    """按一轮补全的usage计算水晶消耗，向上取整
+    """按单次模型请求的usage计算水晶消耗，向上取整
 
     输入按缓存未命中部分计费，缓存命中不收费；输出为全部输出token（含reasoning）。
 
-    :param usage: 本轮所有补全请求累计的usage
+    :param usage: 单次模型请求的usage
     :param config: 费率配置
     :param peak: 是否按高峰费率计费；`None` 时按当前时间判定
     :returns: 向上取整后的水晶消耗，不低于 `min_cost`

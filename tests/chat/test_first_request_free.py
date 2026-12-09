@@ -2,7 +2,7 @@
 
 被测模块无相对导入（仅 pydantic_ai + nonebot.logger），按文件独立加载，
 避开 `kanade_bot.plugins.chat` 包 `__init__` 连带启动 nonebot 插件运行时。
-端到端行为（轮末计费扣除、重置登记）见 `test_pai_agent.py::FirstRequestFreeTest`。
+端到端行为（豁免请求不进入计费回调、重置登记）见 `test_pai_agent.py::FirstRequestFreeTest`。
 """
 
 from __future__ import annotations

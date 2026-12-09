@@ -22,7 +22,7 @@ from kanade_bot.utils.session import SessionInfo
 
 from ..config import cfg
 from ..deliver import send_proactive, send_text_proactive
-from ..util import is_banned, make_turn_biller
+from ..util import is_banned, make_request_biller
 
 require("nonebot_plugin_apscheduler")
 from nonebot_plugin_apscheduler import scheduler
@@ -376,8 +376,8 @@ class ScheduledTaskManager:
         )
 
         turn_start = _now()
-        # 主动唤醒的运行按实际usage扣创建者水晶，峰谷按触发时刻判定
-        bill = make_turn_biller(platform, creator, turn_start)
+        # 主动唤醒的运行逐请求扣创建者水晶，峰谷按触发时刻判定
+        bill = make_request_biller(platform, creator, turn_start)
 
         async with aclosing(
             waker(

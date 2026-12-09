@@ -15,7 +15,6 @@ from pydantic_ai import (
     ModelMessage,
     ModelResponse,
     PartEndEvent,
-    RunUsage,
     TextPart,
     UsageLimits,
     UserContent,
@@ -159,7 +158,8 @@ class ChatSession:
 
         :param prompt: 用户消息文本内容，如果为空，则仅使用缓冲区中的消息和引用消息
         :param images: 图片附件列表
-        :param on_usage: 轮次正常结束时回调；异常或中途取消时不回调
+        :param on_usage: 计费回调，每个模型请求完成时调用一次（见 `RequestBillingCapability`）；
+            请求完成即结算，轮次随后异常或中途取消时不回滚。`None` 表示本轮不结算
         :param system_notification: 显式注入本轮的系统通知；不消费排队通知槽位，且单独视为可运行内容
         :param require_buffer: 取得会话锁后复检缓冲区，为空则直接放弃本轮（空生成器）。
             主动回复执行器专用：外层的 buffer 非空检查与真正开始轮次之间，被动轮
@@ -219,6 +219,7 @@ class ChatSession:
                 memory_store=mgr.memory_store,
                 sandbox=sandbox_session,
                 sandbox_root=sandbox_root,
+                on_usage=on_usage,
             )
 
             # 恢复历史：全量原始消息 + 按 marks 重放压缩
@@ -250,7 +251,6 @@ class ChatSession:
                         first_request_free.arm(session_id)
 
             try:
-                total_usage = RunUsage()
                 for attempt in range(1 + EMPTY_RESPONSE_MAX_RETRIES):
                     # 记录本轮写入前的基准：消息空间（历史回退点）与行空间（DB 回退点）。
                     # 存在压缩时两者不相等，不能混用（见 SessionStore.rollback）
@@ -314,8 +314,6 @@ class ChatSession:
                             new_messages=run_new,
                         )
                         history = run
-                        # 累计本次运行的usage（含空响应重发与续写）
-                        total_usage.incr(stream.usage)
                         # 会话级缓存命中累计：平均命中率 = cache_read总量 / 输入总量（Token加权）
                         self._input_total += stream.usage.input_tokens
                         self._cache_read_total += stream.usage.cache_read_tokens
@@ -341,9 +339,7 @@ class ChatSession:
                         break
 
                     if produced or tool_called:
-                        if on_usage is not None:
-                            # 重置/压缩后的首次请求免费：先扣除被豁免请求的usage再计费
-                            on_usage(total_usage - deps.waived_usage, produced)
+                        # 计费已随每个模型请求完成即时结算（deps.on_usage），这里无需再回调
                         return
 
                     # 整轮空响应：回退本轮写入的消息后重发
