@@ -51,6 +51,8 @@ class FakeSandboxConfig:
     uv_python_dir = None
     venv_python = "3.13"
     venv_timeout = 120
+    host_commands: list[str] = []
+    host_readable: list[str] = []
 
 
 def _seed_fake_packages():

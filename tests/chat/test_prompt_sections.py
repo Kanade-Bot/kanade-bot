@@ -80,6 +80,13 @@ def _load_prompt_module():
     return module
 
 
+_NO_HOST_PROGRAMS = types.SimpleNamespace(commands=())
+"""没有可直调宿主程序的沙箱会话"""
+
+_HOST_PROGRAMS = types.SimpleNamespace(commands=("ffmpeg", "ffprobe"))
+"""注册了 ffmpeg / ffprobe 的沙箱会话"""
+
+
 class _Section:
     """PromptSectionConfig 的最小替身（PromptRenderer 只读 file/when）"""
 
@@ -100,6 +107,7 @@ class PromptSectionRenderTest(unittest.TestCase):
             sections=[
                 _Section("sandbox.md", "sandbox_enabled"),
                 _Section("sandbox_python.md", "python_env_available"),
+                _Section("sandbox_host_commands.md", "host_commands_available"),
                 _Section("group_chat.md", "is_group"),
             ],
         )
@@ -129,6 +137,20 @@ class PromptSectionRenderTest(unittest.TestCase):
         self.assertNotIn("# 沙箱工作区", rendered)
         self.assertNotIn("setup_python_env", rendered)
         self.assertEqual(rendered, "")
+
+    def test_host_commands_section_hidden_when_none(self):
+        """未配置宿主程序时整段不出现，也不会留下空的占位符"""
+        rendered = self._render(sandbox_enabled="true", host_commands_available="false")
+        self.assertNotIn("# 宿主程序", rendered)
+        self.assertNotIn("host_commands", rendered)
+
+    def test_host_commands_section_lists_names(self):
+        """配置了宿主程序时列出命令名"""
+        rendered = self._render(
+            sandbox_enabled="true", host_commands_available="true", host_commands="ffmpeg, ffprobe"
+        )
+        self.assertIn("ffmpeg, ffprobe", rendered)
+        self.assertNotIn("{{host_commands", rendered)
 
 
 class FallbackPromptTest(unittest.TestCase):
@@ -211,15 +233,42 @@ class PythonEnvVarTest(unittest.TestCase):
 
     def test_no_python_capability_disables_var(self):
         """uv 与宿主 python3 全缺失 → python_env_available=false"""
-        sandbox = types.SimpleNamespace(uv_bin=None, host_python=None)
+        sandbox = types.SimpleNamespace(
+            uv_bin=None, host_python=None, host_programs=_NO_HOST_PROGRAMS
+        )
         self.assertEqual(self._vars(sandbox)["python_env_available"], "false")
 
     def test_uv_or_host_python_enables_var(self):
         for sandbox in (
-            types.SimpleNamespace(uv_bin="/usr/bin/uv", host_python=None),
-            types.SimpleNamespace(uv_bin=None, host_python="/usr/bin/python3"),
+            types.SimpleNamespace(
+                uv_bin="/usr/bin/uv", host_python=None, host_programs=_NO_HOST_PROGRAMS
+            ),
+            types.SimpleNamespace(
+                uv_bin=None, host_python="/usr/bin/python3", host_programs=_NO_HOST_PROGRAMS
+            ),
         ):
             self.assertEqual(self._vars(sandbox)["python_env_available"], "true")
+
+    def test_host_commands_vars_follow_session_programs(self):
+        """`host_commands` 列出命令名；没有可直调程序或沙箱关闭时整段条件为假"""
+        none = self._vars(
+            types.SimpleNamespace(
+                uv_bin="/usr/bin/uv", host_python=None, host_programs=_NO_HOST_PROGRAMS
+            )
+        )
+        self.assertEqual(none["host_commands_available"], "false")
+        self.assertEqual(none["host_commands"], "")
+
+        some = types.SimpleNamespace(
+            uv_bin="/usr/bin/uv", host_python=None, host_programs=_HOST_PROGRAMS
+        )
+        variables = self._vars(some)
+        self.assertEqual(variables["host_commands_available"], "true")
+        self.assertEqual(variables["host_commands"], "ffmpeg, ffprobe")
+
+        closed = self._vars(None)
+        self.assertEqual(closed["host_commands_available"], "false")
+        self.assertEqual(closed["host_commands"], "")
 
     def test_sandbox_none_disables_var(self):
         self.assertEqual(self._vars(None)["python_env_available"], "false")

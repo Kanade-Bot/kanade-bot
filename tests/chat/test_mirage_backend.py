@@ -71,6 +71,8 @@ def _load_sandbox_module(workspace_root: Path | None = None):
         uv_python_dir = None
         venv_python = "3.13"
         venv_timeout = 120
+        host_commands: list[str] = []
+        host_readable: list[str] = []
 
     cfg_module = types.ModuleType("kchat.config")
     cfg_module.cfg = types.SimpleNamespace(sandbox=FakeSandboxConfig())  # type: ignore[attr-defined]

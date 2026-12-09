@@ -223,6 +223,11 @@ class ChatPrompt:
             # 沙箱
             "sandbox_enabled": _bool_str(deps.sandbox is not None),
             "workspace_root": deps.sandbox_root or "",
+            "host_commands": ", ".join(deps.sandbox.host_programs.commands) if deps.sandbox else "",
+            # 配置了可直调的宿主程序时才渲染对应提示段
+            "host_commands_available": _bool_str(
+                deps.sandbox is not None and bool(deps.sandbox.host_programs.commands)
+            ),
             # Python 环境可用性：uv 与宿主 python3 全部缺失时禁用相关提示
             "python_env_available": _bool_str(
                 deps.sandbox is not None

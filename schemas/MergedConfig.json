@@ -116,6 +116,10 @@
                 "when": "python_env_available"
               },
               {
+                "file": "sandbox_host_commands.md",
+                "when": "host_commands_available"
+              },
+              {
                 "file": "memes.md",
                 "when": "memes_enabled"
               },
@@ -201,6 +205,10 @@
             {
               "file": "sandbox_python.md",
               "when": "python_env_available"
+            },
+            {
+              "file": "sandbox_host_commands.md",
+              "when": "host_commands_available"
             },
             {
               "file": "memes.md",
@@ -1526,6 +1534,24 @@
           "description": "宿主侧执行 uv 命令的超时秒数",
           "title": "Venv Timeout",
           "type": "integer"
+        },
+        "host_commands": {
+          "default": [],
+          "description": "允许 Agent 在沙箱内直接调用的宿主程序，如 ffmpeg\n\n条目为命令名（在宿主 PATH 上解析）或绝对路径。解析到的真实文件获得只读授权，\n并注册进沙箱命令路由，无需先创建 Python 环境。宿主上找不到的程序告警跳过；\n程序自带的库或资源目录需另行加入 `host_readable`。",
+          "items": {
+            "type": "string"
+          },
+          "title": "Host Commands",
+          "type": "array"
+        },
+        "host_readable": {
+          "default": [],
+          "description": "额外只读授权给沙箱的宿主路径（文件或目录）\n\n供 `host_commands` 中的程序读取自带的库与资源，必须是绝对路径。整棵子树对沙箱\n可读，只加程序运行必需的目录；不能指向 bot 自身目录。",
+          "items": {
+            "type": "string"
+          },
+          "title": "Host Readable",
+          "type": "array"
         }
       },
       "title": "SandboxConfig",
@@ -2031,6 +2057,10 @@
                   "when": "python_env_available"
                 },
                 {
+                  "file": "sandbox_host_commands.md",
+                  "when": "host_commands_available"
+                },
+                {
                   "file": "memes.md",
                   "when": "memes_enabled"
                 },
@@ -2094,7 +2124,9 @@
             "uv_bin": "uv",
             "uv_python_dir": null,
             "venv_python": "3.13",
-            "venv_timeout": 300
+            "venv_timeout": 300,
+            "host_commands": [],
+            "host_readable": []
           }
         },
         "sticker_meme": {
@@ -3057,6 +3089,10 @@
                 "when": "python_env_available"
               },
               {
+                "file": "sandbox_host_commands.md",
+                "when": "host_commands_available"
+              },
+              {
                 "file": "memes.md",
                 "when": "memes_enabled"
               },
@@ -3101,6 +3137,8 @@
         "sandbox": {
           "enabled": false,
           "environment": {},
+          "host_commands": [],
+          "host_readable": [],
           "landlock_degrade": "auto",
           "landlock_real_binary": null,
           "memory_limit": "512M",

@@ -10,6 +10,7 @@ from msgspec import convert
 from nonebot import logger
 from nonebot.adapters.console import Adapter as ConsoleAdapter
 from nonebot.adapters.onebot.v11 import Adapter as OneBotV11Adapter
+from nonebot.adapters.onebot.v11 import Message as OneBotV11Message
 from nonebot.compat import model_dump
 from nonebot.config import DOTENV_TYPE, Config, Env
 from nonebot.log import default_format
@@ -97,6 +98,36 @@ def register_adapters_and_load_plugins():
 
     # 为 OneBotV11Adapter 添加自定义事件模型
     nonebot.get_adapter(OneBotV11Adapter).add_custom_model(BotOfflineNoticeEvent)
+
+    # 为 OneBotV11Message 添加Pydantic JSON Schema
+    def onebot_v11_message_json_schema(cls, core_schema, handler):
+        segment_schema = {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+                "type": {"type": "string"},
+                "data": {
+                    "type": "object",
+                    "additionalProperties": True,
+                },
+            },
+            "additionalProperties": True,
+        }
+
+        return {
+            "title": cls.__name__,
+            "description": "OneBot v11 消息，支持 CQ 码字符串、单个消息段对象或消息段数组。",
+            "anyOf": [
+                {"type": "string"},
+                segment_schema,
+                {
+                    "type": "array",
+                    "items": segment_schema,
+                },
+            ],
+        }
+
+    OneBotV11Message.__get_pydantic_json_schema__ = classmethod(onebot_v11_message_json_schema)  # pyright: ignore[reportAttributeAccessIssue]
 
     # 在这里加载插件
     nonebot.load_from_toml("pyproject.toml")
@@ -337,7 +368,7 @@ def patch_foreign_plugins():
     BilibiliParser.parse_video = _bili_parse_video
 
 
-def register_other_configs_and_generate_schema():
+def register_configs_and_generate_schema():
     """注册适配器和第三方插件的配置类，并生成合并后的配置Schema"""
     from nonebot.adapters.console.config import Config as ConsoleAdapterConfig
     from nonebot.adapters.onebot.v11.config import Config as OneBotV11AdapterConfig
@@ -390,5 +421,5 @@ if __name__ == "__main__":
     init_nonebot(env=env, **configs)
     register_adapters_and_load_plugins()
     patch_foreign_plugins()
-    register_other_configs_and_generate_schema()
+    register_configs_and_generate_schema()
     nonebot.run()

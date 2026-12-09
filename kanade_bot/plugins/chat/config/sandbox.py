@@ -63,6 +63,19 @@ class SandboxConfig(AttrDocModel):
     venv_timeout: int = 300
     """宿主侧执行 uv 命令的超时秒数"""
 
+    host_commands: list[str] = []
+    """允许 Agent 在沙箱内直接调用的宿主程序，如 ffmpeg
+
+    条目为命令名（在宿主 PATH 上解析）或绝对路径。解析到的真实文件获得只读授权，
+    并注册进沙箱命令路由，无需先创建 Python 环境。宿主上找不到的程序告警跳过；
+    程序自带的库或资源目录需另行加入 `host_readable`。"""
+
+    host_readable: list[str] = []
+    """额外只读授权给沙箱的宿主路径（文件或目录）
+
+    供 `host_commands` 中的程序读取自带的库与资源，必须是绝对路径。整棵子树对沙箱
+    可读，只加程序运行必需的目录；不能指向 bot 自身目录。"""
+
     @property
     def workspace_dir_path(self) -> Path:
         return get_plugin_data_file(self.workspace_dir)

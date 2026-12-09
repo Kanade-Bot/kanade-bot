@@ -51,6 +51,10 @@ chat:
         url: https://api.anysearch.com/mcp
   sandbox:
     enabled: true
+    # 允许 Agent 在沙箱内直接调用的宿主程序（命令名或绝对路径），
+    # 以及它们运行所需的只读目录（程序自带的库或资源不在系统目录时必须授权）
+    # host_commands: [ffmpeg, ffprobe]
+    # host_readable: [/opt/ffmpeg/lib]
   # image_caption:
   #   <<: *sensenova-6-8-flash-lite
   sticker_meme:

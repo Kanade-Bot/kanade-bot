@@ -4,6 +4,8 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from nonebot import logger
@@ -39,6 +41,12 @@ def resolve_font_dirs() -> list[str]:
         logger.warning("宿主上未找到系统字体目录，沙箱内Python将无法使用系统字体")
     return dirs
 
+
+SANDBOX_PYTHON_COMMANDS = ("python3", "python")
+"""沙箱内的 Python 解释器命令名：固定由工作区 venv 提供，不能被宿主程序占用"""
+
+HOST_COMMAND_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
+"""宿主命令名的合法形态：既是 mirage captures 的键，也会原样出现在提示词里"""
 
 ENV_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 """沙箱环境变量名的合法形态（防 shell 注入）"""
@@ -244,3 +252,136 @@ def resolve_host_python(uv_python_dir: Path | None) -> tuple[str | None, Path | 
         if str(install_root) not in ("/", "/usr", "/usr/local"):
             effective_dir = install_root
     return interpreter, effective_dir
+
+
+# ===== 宿主程序（host_commands / host_readable） =====
+
+
+@dataclass(frozen=True)
+class HostProgram:
+    """一个已解析的宿主程序"""
+
+    name: str
+    """沙箱内的命令名，注册进 mirage captures"""
+
+    path: str
+    """真实文件的绝对路径，符号链接已解开"""
+
+
+@dataclass(frozen=True)
+class HostPrograms:
+    """解析后的宿主程序授权，供 SandboxManager / SandboxSession 使用"""
+
+    programs: tuple[HostProgram, ...] = ()
+    """可直接调用的宿主程序，按配置顺序"""
+
+    readable: tuple[str, ...] = ()
+    """`host_readable` 授权的宿主路径（文件或目录）"""
+
+    @property
+    def commands(self) -> tuple[str, ...]:
+        """已注册的命令名"""
+        return tuple(p.name for p in self.programs)
+
+    @property
+    def real_paths(self) -> dict[str, str]:
+        """命令名到真实文件的映射，`HostCommandRuntime` 据此改写 argv[0]"""
+        return {p.name: p.path for p in self.programs}
+
+    @property
+    def path_dirs(self) -> tuple[str, ...]:
+        """各程序真实文件所在目录，去重后按配置顺序"""
+        return tuple(dict.fromkeys(str(Path(p.path).parent) for p in self.programs))
+
+    @property
+    def fs_readable(self) -> tuple[str, ...]:
+        """应只读授权给沙箱的宿主路径：`host_readable` 条目与各程序的真实文件"""
+        return tuple(dict.fromkeys((*self.readable, *(p.path for p in self.programs))))
+
+
+def bot_root() -> Path:
+    """bot 仓库根：密钥（`config-*.yaml`、`.env`、`config/`）与会话记录（`data/`）都在这里
+
+    本文件位于 `<根>/kanade_bot/plugins/chat/agent/sandbox/`。
+    """
+    return Path(__file__).resolve().parents[5]
+
+
+def _reject_bot_path(target: Path, field: str) -> None:
+    """拒绝把 bot 自身目录（连同其祖先与子孙）授权给沙箱：那等于让模型读到密钥"""
+    root = bot_root()
+    if target.is_relative_to(root) or root.is_relative_to(target):
+        raise ValueError(f"sandbox.{field} 不能指向 bot 自身目录或其祖先、子孙: {target}")
+
+
+def _mirage_reserved(name: str) -> bool:
+    """命令名是否被 mirage 自己的 shell 关键字或内置命令独占
+
+    mirage 先按内置命令解析、再看机器 captures，只有 `CAPTURABLE_BUILTINS` 会让位；
+    其余名字注册了也不生效，实际执行的是 bot 进程内的 mirage 实现而非沙箱。
+    """
+    try:
+        from mirage.workspace.lookup.constants import CAPTURABLE_BUILTINS, KEYWORDS, SHELL_NAMES
+    except ImportError:  # mirage 内部路径变动：无法判定时按不冲突处理
+        return False
+    return name in KEYWORDS or (name in SHELL_NAMES and name not in CAPTURABLE_BUILTINS)
+
+
+def resolve_host_programs(
+    commands: Sequence[str],
+    readable: Sequence[str],
+    *,
+    path: str | None = None,
+) -> HostPrograms:
+    """解析 `host_commands` / `host_readable`，得到沙箱可用的宿主程序授权
+
+    Landlock 认的是符号链接解开后的真实文件：`/usr/local/bin/x -> /opt/x/bin/x`
+    这类链接，授权与执行都必须落在 `/opt/x/bin/x` 上。命令名在宿主 PATH 上解析
+    （`path` 默认取本进程的 PATH）；找不到的只告警跳过：各部署环境装的软件不同，
+    不因此阻断启动。
+
+    :param commands: 可直接调用的宿主程序，命令名或绝对路径
+    :param readable: 额外只读授权的宿主路径（文件或目录），供程序读取自带的库与资源
+    :raises ValueError: 条目格式不合法，或授权范围覆盖 bot 自身目录
+    """
+    programs: list[HostProgram] = []
+    names: set[str] = set()
+    for entry in commands:
+        spec = entry.strip()
+        name = spec.rsplit("/", 1)[-1]
+        if not spec or any(c.isspace() for c in spec):
+            raise ValueError(f"host_commands 条目不合法: {entry!r}")
+        if "/" in spec and not spec.startswith("/"):
+            raise ValueError(f"host_commands 含路径的条目必须是绝对路径: {entry!r}")
+        if not HOST_COMMAND_NAME_RE.fullmatch(name):
+            raise ValueError(f"host_commands 命令名不合法: {entry!r}")
+        if name in SANDBOX_PYTHON_COMMANDS:
+            raise ValueError(f"host_commands 不能包含 {name}: 沙箱内的 Python 由工作区 venv 提供")
+        if name in names:
+            continue
+        if _mirage_reserved(name):
+            logger.warning(
+                f"宿主命令 {name} 与 mirage 内置命令同名，会被内置实现遮蔽，未注册进沙箱"
+            )
+            continue
+        found = shutil.which(spec, path=path)
+        if found is None:
+            logger.warning(f"宿主上找不到可执行的 {spec}，未注册进沙箱")
+            continue
+        real = Path(found).resolve()
+        _reject_bot_path(real, "host_commands")
+        names.add(name)
+        programs.append(HostProgram(name, str(real)))
+
+    granted: list[str] = []
+    for entry in readable:
+        target = Path(entry.strip())
+        if not target.is_absolute():
+            raise ValueError(f"host_readable 条目必须是绝对路径: {entry!r}")
+        target = target.resolve()
+        _reject_bot_path(target, "host_readable")
+        if not target.exists():
+            logger.warning(f"宿主上不存在 {target}（host_readable），未授权")
+            continue
+        granted.append(str(target))
+    return HostPrograms(programs=tuple(programs), readable=tuple(dict.fromkeys(granted)))

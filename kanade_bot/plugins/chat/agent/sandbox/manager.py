@@ -5,21 +5,23 @@ import shutil
 from pathlib import Path
 
 from mirage import DiskVFS, MountMode, Workspace
-from mirage.runtime.sandlock import SandlockRuntime
 from nonebot import get_driver, logger
 
 from ...config import cfg
 from .host_env import (
     ENV_KEY_RE,
     SANDBOX_HOME_DIR,
+    SANDBOX_PYTHON_COMMANDS,
+    HostPrograms,
     UvUnavailableError,
     check_uv,
     ensure_landlock,
     resolve_font_dirs,
+    resolve_host_programs,
     resolve_host_python,
 )
 from .session import SandboxSession
-from .workspace import KanadeWorkspace, sandbox_runtime_config
+from .workspace import HostCommandRuntime, KanadeWorkspace, sandbox_runtime_config
 
 
 class SandboxManager:
@@ -45,6 +47,9 @@ class SandboxManager:
 
         self._font_dirs: tuple[str, ...] = tuple(resolve_font_dirs())
         """授权沙箱只读的宿主字体目录"""
+
+        self._host_programs = HostPrograms()
+        """解析后的宿主程序授权（`host_commands` / `host_readable`）"""
 
         driver = get_driver()
         driver.on_startup(self._startup)
@@ -83,11 +88,24 @@ class SandboxManager:
         if extra_dir is not None:
             self._uv_python_dir = extra_dir
 
+    def _resolve_host_programs(self) -> None:
+        """解析可直调的宿主程序与其只读授权（正常由启动钩子执行）"""
+        self._host_programs = resolve_host_programs(
+            cfg.sandbox.host_commands, cfg.sandbox.host_readable
+        )
+        for program in self._host_programs.programs:
+            logger.info(f"沙箱已注册宿主命令: {program.name} -> {program.path}")
+        if self._host_programs.readable:
+            logger.info(f"沙箱已授权只读宿主路径: {', '.join(self._host_programs.readable)}")
+
     def _build_runtime(self, workspace_dir: Path):
         """构造 sandlock 运行时"""
-        return SandlockRuntime(
-            captures=("python3", "python"),
-            config=sandbox_runtime_config(workspace_dir, self._uv_python_dir, self._font_dirs),
+        return HostCommandRuntime(
+            real_paths=self._host_programs.real_paths,
+            captures=(*SANDBOX_PYTHON_COMMANDS, *self._host_programs.commands),
+            config=sandbox_runtime_config(
+                workspace_dir, self._uv_python_dir, self._font_dirs, self._host_programs
+            ),
         )
 
     # ===== 创建 =====
@@ -175,6 +193,7 @@ class SandboxManager:
             uv_python_dir=self._uv_python_dir,
             host_python=self._host_python,
             font_dirs=self._font_dirs,
+            host_programs=self._host_programs,
         )
 
     # ===== 生命周期 =====
@@ -187,6 +206,7 @@ class SandboxManager:
         except UvUnavailableError as e:
             logger.warning(f"{e}")
         self._resolve_host_python()
+        self._resolve_host_programs()
         if self._uv_bin is None and self._host_python is None:
             logger.warning("宿主侧既无 uv 也无 python3，沙箱内将无法创建 Python 环境")
         logger.info(

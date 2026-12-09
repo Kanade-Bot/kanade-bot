@@ -35,6 +35,7 @@ class PromptSectionConfig(AttrDocModel):
 DEFAULT_PROMPT_SECTIONS = [
     PromptSectionConfig(file="sandbox.md", when="sandbox_enabled"),
     PromptSectionConfig(file="sandbox_python.md", when="python_env_available"),
+    PromptSectionConfig(file="sandbox_host_commands.md", when="host_commands_available"),
     PromptSectionConfig(file="memes.md", when="memes_enabled"),
     PromptSectionConfig(file="group_chat.md", when="is_group"),
 ]

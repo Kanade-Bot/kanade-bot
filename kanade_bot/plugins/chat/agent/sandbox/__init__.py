@@ -4,12 +4,16 @@ from ...config import cfg
 from .host_env import (
     ENV_KEY_RE,
     FONT_DIR_CANDIDATES,
+    HOST_COMMAND_NAME_RE,
     LANDLOCK_MIN_ABI,
     LANDLOCK_REQUIRED_ABI,
     LANDLOCK_WRAPPER,
     SANDBOX_HOME_DIR,
+    SANDBOX_PYTHON_COMMANDS,
     SYSTEM_READABLE_DIRS,
     VENV_DIR,
+    HostProgram,
+    HostPrograms,
     LandlockUnavailableError,
     SandlockUnavailableError,
     UvUnavailableError,
@@ -18,22 +22,34 @@ from .host_env import (
     check_uv,
     ensure_landlock,
     resolve_font_dirs,
+    resolve_host_programs,
     resolve_host_python,
 )
 from .manager import SandboxManager
 from .session import PACKAGE_SPEC_RE, SandboxSession
-from .workspace import KanadeWorkspace, SandboxWorkspaceCapability, sandbox_runtime_config
+from .workspace import (
+    HostCommandRuntime,
+    KanadeWorkspace,
+    SandboxWorkspaceCapability,
+    sandbox_path,
+    sandbox_runtime_config,
+)
 
 __all__ = [
     "ENV_KEY_RE",
     "FONT_DIR_CANDIDATES",
+    "HOST_COMMAND_NAME_RE",
     "LANDLOCK_MIN_ABI",
     "LANDLOCK_REQUIRED_ABI",
     "LANDLOCK_WRAPPER",
     "PACKAGE_SPEC_RE",
     "SANDBOX_HOME_DIR",
+    "SANDBOX_PYTHON_COMMANDS",
     "SYSTEM_READABLE_DIRS",
     "VENV_DIR",
+    "HostCommandRuntime",
+    "HostProgram",
+    "HostPrograms",
     "KanadeWorkspace",
     "LandlockUnavailableError",
     "SandboxManager",
@@ -47,6 +63,8 @@ __all__ = [
     "check_uv",
     "ensure_landlock",
     "resolve_font_dirs",
+    "resolve_host_programs",
     "resolve_host_python",
+    "sandbox_path",
     "sandbox_runtime_config",
 ]

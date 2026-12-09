@@ -14,8 +14,8 @@ from mirage.runtime.sandlock import SandlockRuntime
 from nonebot import logger
 
 from ...config import cfg
-from .host_env import VENV_DIR
-from .workspace import KanadeWorkspace, sandbox_runtime_config
+from .host_env import VENV_DIR, HostPrograms
+from .workspace import KanadeWorkspace, sandbox_path, sandbox_runtime_config
 
 PACKAGE_SPEC_RE = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9._-]*"
@@ -45,6 +45,9 @@ class SandboxSession:
 
     font_dirs: tuple[str, ...] = ()
     """额外只读授权的宿主字体目录"""
+
+    host_programs: HostPrograms = field(default_factory=HostPrograms)
+    """已注册的宿主程序及其只读授权（`host_commands` / `host_readable`）"""
 
     _closed: bool = field(default=False, init=False, repr=False)
     _venv_seq: int = field(default=0, init=False, repr=False)
@@ -152,7 +155,9 @@ class SandboxSession:
         )
         runtime = runtime_cls(
             captures=to_register,
-            config=sandbox_runtime_config(self.workspace_dir, self.uv_python_dir, self.font_dirs),
+            config=sandbox_runtime_config(
+                self.workspace_dir, self.uv_python_dir, self.font_dirs, self.host_programs
+            ),
         )
         self.workspace.add_machine(runtime.name, runtime)
         self._venv_cmds.update(to_register)
@@ -269,8 +274,9 @@ class SandboxSession:
             report.append(f"已注册沙箱命令: {' '.join(registered)}")
 
         # 更新会话 PATH：系统工具目录此时才引入（python3 已必然解析到 venv 解释器）
+        path = sandbox_path(self.workspace_dir, self.host_programs.path_dirs)
         io = await self.workspace.shell(
-            f"export PATH={shlex.quote(str(self.venv_bin_dir))}:/usr/bin:/bin",
+            f"export PATH={shlex.quote(path)}",
             session_id=self.session_id,
         )
         if io.exit_code != 0:

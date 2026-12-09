@@ -21,8 +21,9 @@
 
 - 静态层默认 9 个文件（identity / chat_style / lore_qa / tool_usage / tools /
   system_notifications / wiki / abbreviations / environment），按配置顺序拼接。
-- 会话层默认 4 段：`sandbox.md`（`sandbox_enabled`）、`sandbox_python.md`
-  （`python_env_available`）、`memes.md`（`memes_enabled`）、`group_chat.md`（`is_group`）。
+- 会话层默认 5 段：`sandbox.md`（`sandbox_enabled`）、`sandbox_python.md`
+  （`python_env_available`）、`sandbox_host_commands.md`（`host_commands_available`）、
+  `memes.md`（`memes_enabled`）、`group_chat.md`（`is_group`）。
 - **当前时间不进任何一层**：`session/input_build.py` 把它作为 `[YYYY-MM-DD HH:MM] 发送者：`
   前缀放在本轮用户消息上（消息缓冲区里的历史消息同样带时间前缀）。
 - 片段文件在 `PromptRenderer` 构造时一次性读入，缺失的文件记 warning 后跳过——
@@ -49,7 +50,7 @@
 
 会话变量由 `ChatPrompt._session_vars(deps)` 按会话计算：`platform`、`session_id`、
 `user_info`、`group_info`、`is_group`、`sandbox_enabled`、`workspace_root`、
-`python_env_available`、`mcp_enabled`、`vision_enabled`、`memories_enabled`、
+`python_env_available`、`host_commands`、`host_commands_available`、`mcp_enabled`、`vision_enabled`、`memories_enabled`、
 `tts_enabled`、`memes_enabled`、`rag_enabled`。
 
 - `bot_name` 取 nonebot 的 `nickname` 配置，不硬编码。
@@ -58,6 +59,9 @@
 - `python_env_available` 取决于 `deps.sandbox` 的 uv / 宿主解释器探测结果；条件段之间
   没有蕴含关系（`sandbox_python.md` 只看 `python_env_available`，运行时另由
   `sandbox_enabled` 间接约束）。
+- `host_commands` 取自 `deps.sandbox.host_programs.commands`（沙箱启动期解析的
+  `host_commands` 配置，见 `SANDBOX_DESIGN.md` §9），进程内恒定；没有可直调的宿主
+  程序或沙箱关闭时 `host_commands_available` 为 false，整段不渲染。
 
 ## 5. 不变式与验证
 
