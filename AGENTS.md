@@ -153,6 +153,11 @@ finally 轮末压缩 + 落库（`persist_run`）。逐步细节见 `AGENT_DESIGN
     `capabilities` 里按请求结算（`RequestBillingCapability`）必须排在 `first_request_free`
     之后——它靠先于豁免钩子看到未兑现的名额来跳过被豁免的请求。测试用的 Agent 是自行
     拼装的，改 manager 里的顺序不会被测试拦住 → `AGENT_DESIGN.md` §5
+11. **压缩的触发与升级循环在本地**（`EscalatingCompaction`，替代 harness
+    `TieredCompaction`）：零成本档 `RemoveThinking` 是纯函数，不实现 core 的
+    `compact_history`（该契约要求产物携带 `CompactionPart`，零成本档就无法
+    无感重放）；在线、轮末与恢复重放共用 `RemoveThinking.compact` →
+    `COMPACTION_DESIGN.md` §2
 
 ## 测试套路
 
@@ -198,8 +203,10 @@ finally 轮末压缩 + 落库（`persist_run`）。逐步细节见 `AGENT_DESIGN
 - `pydantic-ai-harness` 与 `pydantic-ai-slim` 成对升级：harness 精确依赖同版本的
   `pydantic-ai-slim`，用 `uv add "pydantic-ai-harness>=X" "pydantic-ai-slim[mcp,openai]>=Y"`
   一起提下限，不要接受 `uv run` 留下的整份漂移 lock。harness 的压缩行为随小版本变
-  （0.78 起摘要分块、并直接读取摘要设置的 `max_tokens`），升级后跑 `tests/chat` 与
-  沙箱端到端，再上线观察一次真实摘要
+  （0.78 起摘要分块、并直接读取摘要设置的 `max_tokens`；0.81 起策略不再自带
+  触发，`max_fraction` 等传入即 `TypeError`，`compact_now` 改经
+  `Agent.compact_history` 执行），升级后跑 `tests/chat` 与沙箱端到端，再上线
+  观察一次真实摘要
 
 ## 提交与部署
 

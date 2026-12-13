@@ -19,14 +19,18 @@ from pydantic_ai import (
     SystemPromptPart,
 )
 from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.messages import CompactionPart, ThinkingPart
-from pydantic_ai.models import Model
+from pydantic_ai.exceptions import FallbackExceptionGroup, ModelAPIError, UnexpectedModelBehavior
+from pydantic_ai.messages import CompactionPart, ThinkingPart, repair_messages
+from pydantic_ai.models import Model, ModelRequestParameters
 from pydantic_ai.models.test import TestModel
-from pydantic_ai_harness import ClearToolResults, SummarizingCompaction, TieredCompaction
+from pydantic_ai.usage import RunUsage
+from pydantic_ai_harness import ClearToolResults, SummarizingCompaction
 from pydantic_ai_harness.compaction import (
+    DEFAULT_CONTEXT_WINDOW,
     compact_now,
     estimate_context_tokens,
     estimate_token_count,
+    resolve_context_window,
 )
 
 # 摘要 metadata 标记常量：私有模块但带版本号（summary.v1），是 harness 官方
@@ -50,6 +54,13 @@ if TYPE_CHECKING:
     from .store import SessionStore
 
 type CompactionStrategy = Literal["clear_tool_results", "remove_thinking", "summarizing"]
+
+SUMMARY_FAILURES = (UnexpectedModelBehavior, ModelAPIError, FallbackExceptionGroup)
+"""摘要档的模型侧故障：在线应急阀遇到时跳过而不中断轮次
+
+与 harness 0.79 `TieredCompaction.skip_on` 的默认集一致——模型故障只结束这次
+压缩；编程错误与用量限制不在其内，照常抛出。
+"""
 
 
 @dataclass
@@ -78,11 +89,13 @@ class CompactionMark:
 
 
 def build_clear(params: CompactionConfig, *, online: bool) -> ClearToolResults:
-    """构造旧清理档策略（迁移重放专用；重放时忽略 `min_clear_tokens`）"""
+    """构造旧清理档策略（迁移重放专用；重放时忽略 `min_clear_tokens`）
+
+    harness ≥0.81 起策略只管「怎么压」：触发参数（`max_fraction` /
+    `context_window`）传入即抛 `TypeError`，故不再传入。
+    """
 
     return ClearToolResults(
-        max_fraction=params.trigger_fraction,
-        context_window=params.context_window,
         keep_pairs=params.keep_pairs,
         min_clear_tokens=params.min_clear_tokens if online else None,
     )
@@ -100,7 +113,7 @@ def build_clear_mark(params: CompactionConfig) -> CompactionMark:
 
 
 @dataclass
-class RemoveThinking[AgentDepsT](AbstractCapability[AgentDepsT]):
+class RemoveThinking:
     """删除思考档：移除历史中全部思考输出（`ThinkingPart`），其余内容原样保留
 
     推理模型的思考输出随 `reasoning_content` 字段在每次请求中重发，是长会话
@@ -114,10 +127,13 @@ class RemoveThinking[AgentDepsT](AbstractCapability[AgentDepsT]):
     - 不设保留名额，最近一轮的思考同样删除；不适用于需要回放 signature
       才能续接工具链的签名思考（Anthropic / Gemini）。
 
-    触发判断由调用方负责（`TieredCompaction` 直接驱动 `compact`，
-    `compact_between_turns` 自行过闸），未实现 `before_model_request`，
-    不可单独挂载到 agent。选型背景（为何取代 `ClearToolResults`、签名思考为何
-    不适用）见 docs/agent_design/COMPACTION_DESIGN.md §2。
+    触发判断由调用方负责（`EscalatingCompaction` 的升级循环与恢复重放
+    `apply_strategy` 都直接调用 `compact`）。本档刻意不实现 core 的
+    `compact_history` 处理器契约：该契约要求产物携带一个模型可见的
+    `CompactionPart`，并经 core 的压缩提交路径改写历史；零成本档不注入
+    任何可见内容、消息位置不变，重放才能逐字节复现在线历史。选型背景
+    （为何取代 `ClearToolResults`、签名思考为何不适用）见
+    docs/agent_design/COMPACTION_DESIGN.md §2。
     """
 
     min_reclaim_tokens: int | None = field(default=None, kw_only=True)
@@ -131,12 +147,8 @@ class RemoveThinking[AgentDepsT](AbstractCapability[AgentDepsT]):
         if self.min_reclaim_tokens is not None and self.min_reclaim_tokens < 0:
             raise ValueError("min_reclaim_tokens must be non-negative.")
 
-    async def compact(
-        self,
-        messages: list[ModelMessage],
-        ctx: RunContext[AgentDepsT],
-    ) -> list[ModelMessage]:
-        """删除全部思考输出；无思考时原样返回（对象同一性便于调用方判空）"""
+    def compact(self, messages: list[ModelMessage]) -> list[ModelMessage]:
+        """删除全部思考输出；无思考可删（或收益不足）时返回 `messages` 本身"""
         if not any(
             isinstance(part, ThinkingPart)
             for msg in messages
@@ -165,7 +177,7 @@ class RemoveThinking[AgentDepsT](AbstractCapability[AgentDepsT]):
         return rebuilt
 
 
-def build_remove_thinking(params: CompactionConfig, *, online: bool) -> RemoveThinking[Any]:
+def build_remove_thinking(params: CompactionConfig, *, online: bool) -> RemoveThinking:
     """构造删除思考档策略（现行零成本档；恢复重放时忽略 `min_clear_tokens`）"""
 
     return RemoveThinking(min_reclaim_tokens=params.min_clear_tokens if online else None)
@@ -268,23 +280,167 @@ def build_summary(
     model_settings: ModelSettings | None = None,
     output_upper_tokens: int | None = None,
 ) -> SummarizingCompaction:
-    """构造摘要档策略（轮末、应急阀与手动压缩共用）"""
+    """构造摘要档策略（轮末、应急阀与手动压缩共用）
+
+    harness ≥0.81 起策略不再自带触发（`max_fraction` 传入即抛 `TypeError`，
+    何时压由调用方决定），也不再接受 `preserve_first_user_message`：首条
+    用户消息与其余消息一同被摘要，与本项目此前显式设为 `False` 的行为一致。
+    """
     # 模板文件缺失/非法时不覆盖提示词字段，回退 harness 默认
     prompt_kwargs: dict[str, Any] = {}
     if (template := _summary_prompt_template(params)) is not None:
         prompt_kwargs = {"summary_prompt": template}
     return SummarizingCompaction(
         model=params.summary_model,
-        max_fraction=params.summary_target_fraction or 1.0,
         keep_messages=params.summary_keep_messages,
         keep_user_messages=params.summary_keep_user_messages,
-        preserve_first_user_message=False,
         # 上游桩类型未声明 callable 形态，运行时经嵌套 Agent(model_settings=) 生效
         model_settings=cast(
             ModelSettings | None,
             summary_model_settings(params, model_settings, output_upper_tokens),
         ),
         **prompt_kwargs,
+    )
+
+
+@dataclass
+class EscalatingCompaction[AgentDepsT](AbstractCapability[AgentDepsT]):
+    """分层压缩：先删除思考，仍超目标再摘要（本地实现，替代 harness `TieredCompaction`）
+
+    harness ≥0.81 把「何时压缩」从策略里拿走：`TieredCompaction` 不再有
+    `before_model_request` 触发，各档必须是产出 `CompactionPart` 的
+    `compact_history` 处理器。本项目的零成本档不注入可见内容（见
+    `RemoveThinking`），落库又需要压缩前后完整历史的快照，所以升级循环在
+    本地实现，语义与 harness 0.79 的 `TieredCompaction` 一致：
+
+    - `compact`：逐档执行，每档之前先看估算、之后重估，降到目标以内即停
+      （首档亦受此约束：估算已达标就不动历史）。摘要档经
+      `compact_now` 执行（`'manual'` 语义：产物必然应用；摘要失败默认抛出，
+      在线应急阀传入 `tolerate_summary_failure` 改为跳过——模型故障只结束
+      这次压缩，不结束轮次）；
+    - `before_model_request`：仅当估算超过目标才触发，压缩结果同时写回
+      持久历史与本次请求（与 harness 自家 `ClampOversizedMessages` 同一
+      写法）。
+
+    重估沿用 harness 的补偿口径：usage 锚点看不见对旧消息的改写，以
+    「锚定基线 − 启发式口径的回收量」估算，并以产物自身的启发式计数为下限。
+    """
+
+    remove_thinking: RemoveThinking
+    """零成本档"""
+
+    summary: SummarizingCompaction | None
+    """摘要档；`None` 表示不启用"""
+
+    target_fraction: float
+    """停止预算（上下文占用比例）"""
+
+    context_window: int | None = field(default=None, kw_only=True)
+    """窗口覆盖值；`None` 时按请求模型解析，解析不出回退 200k"""
+
+    def target(self, model: Model | str) -> int:
+        """停止预算的绝对 token 数"""
+        window = self.context_window or resolve_context_window(model) or DEFAULT_CONTEXT_WINDOW
+        return max(1, int(window * self.target_fraction))
+
+    async def compact(
+        self,
+        messages: list[ModelMessage],
+        *,
+        model: Model,
+        conversation_id: str | None = None,
+        usage: RunUsage | None = None,
+        model_request_parameters: ModelRequestParameters | None = None,
+        tolerate_summary_failure: bool = False,
+    ) -> list[ModelMessage]:
+        """逐档升级直到估算降到目标以内；估算达标或无可压缩内容时返回 `messages` 本身
+
+        `usage` 接收摘要请求的用量：`compact_now` 是独立的内嵌运行，用量
+        不并入外层 run，需要时由调用方自行并入。`tolerate_summary_failure`
+        为真时，摘要档遇上 `SUMMARY_FAILURES` 不抛出，保留此前各档的结果。
+        """
+        heuristic_baseline = estimate_token_count(messages)
+        estimate = baseline = estimate_context_tokens(
+            messages, model_request_parameters=model_request_parameters
+        )
+        current = messages
+        target = self.target(model)
+        # 每档之前先看估算：已降到目标以内就不再动历史（首档亦然）
+        if estimate > target and (removed := self.remove_thinking.compact(current)) is not current:
+            current = removed
+            after = estimate_token_count(current)
+            estimate = max(baseline - (heuristic_baseline - after), after)
+        if self.summary is not None and estimate > target:
+            source = compactable_history(current)
+            try:
+                summarized = await compact_now(
+                    self.summary,
+                    source,
+                    model=model,
+                    conversation_id=conversation_id,
+                    usage=usage,
+                )
+            except SUMMARY_FAILURES as e:
+                if not tolerate_summary_failure:
+                    raise
+                logger.warning(f"在线应急压缩的摘要档失败，保留零成本档结果继续本轮：{e}")
+                return current
+            if summarized is not source:
+                current = summarized
+        return current
+
+    async def before_model_request(
+        self,
+        ctx: RunContext[AgentDepsT],
+        request_context: ModelRequestContext,
+    ) -> ModelRequestContext:
+        messages = list(ctx.messages)
+        if estimate_context_tokens(
+            messages, model_request_parameters=request_context.model_request_parameters
+        ) <= self.target(request_context.model):
+            return request_context
+        nested = RunUsage()
+        compacted = await self.compact(
+            messages,
+            model=request_context.model,
+            conversation_id=ctx.conversation_id,
+            usage=nested,
+            model_request_parameters=request_context.model_request_parameters,
+            tolerate_summary_failure=True,
+        )
+        if compacted is messages:
+            return request_context
+        # 摘要请求的用量并入本轮：不经模型请求钩子，由按请求结算在 run 结束时合并成一笔
+        ctx.usage.incr(nested)
+        ctx.messages[:] = compacted
+        return replace(request_context, messages=compacted)
+
+
+def build_escalating(
+    params: CompactionConfig,
+    *,
+    target_fraction: float,
+    model_settings: ModelSettings | None = None,
+    output_upper_tokens: int | None = None,
+) -> EscalatingCompaction[Any]:
+    """构造分层策略（在线应急阀与轮末压缩共用同一构造，保证两路行为一致）
+
+    `min_clear_tokens` 等在线收益下限在这两路都生效；恢复重放不经此处
+    （`apply_strategy` 以 `online=False` 构造，无条件重放）。
+    """
+    return EscalatingCompaction(
+        remove_thinking=build_remove_thinking(params, online=True),
+        summary=(
+            build_summary(
+                params,
+                model_settings=model_settings,
+                output_upper_tokens=output_upper_tokens,
+            )
+            if params.summary_target_fraction
+            else None
+        ),
+        target_fraction=target_fraction,
+        context_window=params.context_window,
     )
 
 
@@ -340,11 +496,15 @@ async def apply_strategy(
 
     # 可重放档：确定性 + 幂等的纯函数，按 mark 策略用记录参数重跑
     if mark.strategy == "remove_thinking":
-        # 删除思考档（现行零成本档）：删除全部思考，重放结果与参数无关
-        strategy = build_remove_thinking(params, online=False)
-    else:
-        # 清理工具调用档（旧零成本档）：仅存量 marks 迁移重放，新压缩不再产生
-        strategy = build_clear(params, online=False)
+        # 删除思考档（现行零成本档）：删除全部思考，重放结果与参数无关。
+        # 直接调用本地纯函数，不经 compact_now——后者经 Agent.compact_history
+        # 执行，会归一化相邻请求，与在线压缩写回的历史形态对不上
+        return build_remove_thinking(params, online=False).compact(messages)
+    # 清理工具调用档（旧零成本档）：仅存量 marks 迁移重放，新压缩不再产生。
+    # harness ≥0.81 的 compact_now 经 Agent.compact_history 执行：相邻请求
+    # 被合并，并在历史开头写入一条清理说明（CompactionPart）——幸存的清理档
+    # mark 重放结果因此与升级前不同，相关会话的下次请求前缀缓存失效一次
+    strategy = build_clear(params, online=False)
     return await compact_now(strategy, messages, model=model if model is not None else TestModel())
 
 
@@ -492,6 +652,20 @@ def estimate_post_compaction_tokens(
     return max(base - reclaimed, 0)
 
 
+def compactable_history(messages: list[ModelMessage]) -> list[ModelMessage]:
+    """整理成 `compact_now` 可接受的历史（无需整理时返回 `messages` 本身）
+
+    harness ≥0.81 的 `compact_now` 经 `Agent.compact_history` 执行，拒绝以
+    未处理工具调用结尾的历史（轮次在工具执行中被中断的形态），抛
+    `UserError`。这里按框架下一轮请求前的同一规则补全合成返回，摘要才
+    能进行；补全只存在于本次压缩的输入里，落库的是压缩产物快照。
+    """
+    last = messages[-1] if messages else None
+    if isinstance(last, ModelResponse) and last.tool_calls:
+        return repair_messages(list(messages))
+    return messages
+
+
 async def compact_by_message_list_budget(
     store: SessionStore,
     session_id: str,
@@ -517,17 +691,18 @@ async def compact_by_message_list_budget(
     if before_bytes <= budget:
         return None
 
+    source = compactable_history(messages)
     compacted = await compact_now(
         build_summary(
             params,
             model_settings=model_settings,
             output_upper_tokens=output_upper_tokens,
         ),
-        messages,
+        source,
         model=model,
         conversation_id=session_id,
     )
-    if compacted is messages or messages_fingerprint(compacted) == messages_fingerprint(messages):
+    if compacted is source or messages_fingerprint(compacted) == messages_fingerprint(source):
         return None
 
     mark = build_summary_mark(params, compacted)
@@ -589,29 +764,18 @@ async def compact_between_turns(
         # 窗口未固化时比例闸门无从计算；应急阀仍会自行回退解析，此处保守跳过
         return None
 
-    if params.summary_target_fraction:
-        gate = params.summary_target_fraction
-        strategy: AbstractCapability[Any] = TieredCompaction(
-            tiers=[
-                build_remove_thinking(params, online=True),
-                build_summary(
-                    params,
-                    model_settings=model_settings,
-                    output_upper_tokens=output_upper_tokens,
-                ),
-            ],
-            target_fraction=gate,
-            context_window=params.context_window,
-        )
-    else:
-        gate = params.trigger_fraction
-        strategy = build_remove_thinking(params, online=True)
-
+    gate = params.summary_target_fraction or params.trigger_fraction
     est = estimate_context_tokens(messages)
     if est <= gate * params.context_window:
         return None
 
-    compacted = await compact_now(strategy, messages, model=model, conversation_id=session_id)
+    strategy = build_escalating(
+        params,
+        target_fraction=gate,
+        model_settings=model_settings,
+        output_upper_tokens=output_upper_tokens,
+    )
+    compacted = await strategy.compact(messages, model=model, conversation_id=session_id)
     if compacted is messages or messages_fingerprint(compacted) == messages_fingerprint(messages):
         return None
 
@@ -661,24 +825,13 @@ def build_compaction_capability(
         strategy: AbstractCapability[Any] = _NoopCapability()
         return RecordingCompaction(strategy=strategy, params=params, on_compacted=on_compacted)
 
-    remove_thinking = build_remove_thinking(params, online=True)
-    if not params.summary_target_fraction:
-        strategy = TieredCompaction(
-            tiers=[remove_thinking],
-            target_fraction=params.online_valve_fraction,
-            context_window=params.context_window,
-        )
+    if params.online_valve_fraction is None:
+        strategy: AbstractCapability[Any] = _NoopCapability()
     else:
-        strategy = TieredCompaction(
-            tiers=[
-                remove_thinking,
-                build_summary(
-                    params,
-                    model_settings=model_settings,
-                    output_upper_tokens=output_upper_tokens,
-                ),
-            ],
+        strategy = build_escalating(
+            params,
             target_fraction=params.online_valve_fraction,
-            context_window=params.context_window,
+            model_settings=model_settings,
+            output_upper_tokens=output_upper_tokens,
         )
     return RecordingCompaction(strategy=strategy, params=params, on_compacted=on_compacted)

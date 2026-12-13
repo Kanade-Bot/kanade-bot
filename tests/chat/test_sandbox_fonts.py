@@ -150,6 +150,7 @@ def _load_manager_module():
         extract_summary=lambda *a, **k: None,
         compact_between_turns=_noop,
         compact_by_message_list_budget=_noop,
+        compactable_history=lambda messages, *a, **k: messages,
         persist_run=_noop,
     )
     stub("kchat.agent.history.gate_store", GateStore=_Obj)

@@ -39,6 +39,7 @@ from ..history import (
     build_summary_mark,
     compact_between_turns,
     compact_by_message_list_budget,
+    compactable_history,
     estimate_post_compaction_tokens,
     estimate_user_content_bytes,
     extract_summary,
@@ -490,17 +491,20 @@ class ChatSession:
             model = mgr.agent.model
             assert isinstance(model, Model), "Agent 构造时传入的必为 Model 实例"
 
+            # harness ≥0.81 的 compact_now 拒绝以未处理工具调用结尾的历史（轮次在
+            # 工具执行中被中断的形态）：先按框架规则补全，见 compactable_history
+            source = compactable_history(messages)
             compacted = await compact_now(
                 build_summary(
                     mgr.compaction_params,
                     model_settings=mgr.model_settings,
                     output_upper_tokens=mgr.output_upper_tokens,
                 ),
-                messages,
+                source,
                 model=model,
                 conversation_id=self.session_id,
             )
-            if compacted is messages:
+            if compacted is source:
                 # 历史全落在保留尾部内：无可安全摘要的更早消息，未发生压缩
                 logger.info(f"会话{self.session_id}手动压缩跳过：{before}条均在保留尾部内")
                 return {"compacted": False, "total": total, "before": before, "after": before}

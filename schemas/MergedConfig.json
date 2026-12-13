@@ -365,7 +365,7 @@
             }
           ],
           "default": null,
-          "description": "`TieredCompaction` 的停止预算（上下文占用比例）；None 表示不启用摘要档",
+          "description": "分层压缩的停止预算（上下文占用比例）；None 表示不启用摘要档\n\n启用后轮末压缩先删除思考，估算仍高于本预算才升摘要档；None 时轮末只做\n删除思考（闸门为`trigger_fraction`）。",
           "title": "Summary Target Fraction"
         },
         "summary_model": {

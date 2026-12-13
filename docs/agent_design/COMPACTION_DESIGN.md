@@ -13,18 +13,22 @@ DB 保留全量原始消息，压缩以事件（mark）形式落库、恢复时�
 
 ## 2. 两档策略
 
-采用 `pydantic-ai-harness` 的 `TieredCompaction`，从低档到高档依次尝试，直到满足目标预算：
+本地 `EscalatingCompaction` 从低档到高档依次尝试，直到满足目标预算（摘要档本身仍是 `pydantic-ai-harness` 的 `SummarizingCompaction`）：
 
 | 档位 | 策略 | 性质 | mark 存储 |
 | --- | --- | --- | --- |
 | 零成本档 | `RemoveThinking`（本地实现） | 确定性 + 幂等的纯函数：移除历史中全部思考输出（`ThinkingPart`），用户输入、assistant 输出、工具调用/结果原样保留；仅含思考的响应整条删除 | 只存参数，恢复时重放（`remove_thinking`；重放结果与参数无关） |
 | 摘要档 | `SummarizingCompaction` | LLM 生成摘要，非确定性，无法重放 | 必须存完整产物快照（`summarizing`） |
 
+**升级循环为何在本地**：harness ≥0.81 把「何时压缩」从策略里拿走——策略不再接受 `max_fraction` 等触发参数，`TieredCompaction` 不再有 `before_model_request` 触发，各档必须是实现 `compact_history` 的处理器，产物须携带一个模型可见的 `CompactionPart`，并经 core 的压缩提交路径改写历史。这与本项目的两条约束冲突：零成本档不注入任何可见内容、消息位置不变，重放才能逐字节复现在线历史；落库（`persist_run`）需要压缩前后完整历史的快照，而 core 只在请求被接受后才提交压缩。因此触发与升级循环由本地 `EscalatingCompaction` 实现，语义与 harness 0.79 的 `TieredCompaction` 一致：每档之前先看估算（首档亦然），每档之后按 harness 的补偿口径重估——锚定基线减去启发式口径的回收量、以产物自身的启发式计数为下限——降到目标以内即停。在线路径在 `before_model_request` 里过阈才压，结果同时写回持久历史与本次请求（与 harness 自家 `ClampOversizedMessages` 同一写法）。
+
 零成本档自 2026-11 起由「清理工具调用」改为「删除思考」：推理模型（DeepSeek）的思考输出经 `reasoning_content` 字段随每次请求重发，是长会话上下文与请求体的主要增长源之一；而旧工具结果常是模型要回看的信息，清理它们损失更大。两者都是确定性纯函数、无 LLM 成本；差异在缓存损耗面：删除思考必然改写最早的含思考消息（前缀缓存自该点失效，无保留名额，最近一轮的思考同样删除），旧清理档就地清空、消息位置不变。由触发阈值与 `min_clear_tokens`（生产 2000，字段名沿用）保证只在确有回收时执行——回收收益太小则跳过，避免白白弄坏缓存；恢复重放时忽略该阈值（mark 记录的是「确实删过」的事实，无条件执行）。
 
 **旧清理档（`ClearToolResults`）保留作迁移重放**：新压缩不再产生 `clear_tool_results` mark，但 restore 重放按 mark 自带策略执行，存量清理档 marks 照常重放；参数漂移后的全量重放（`_restore_after_drift`）也仍以清理档执行——历史 marks 的累积效果是「清理」，清理档重放最接近该状态（漂移后缓存本就失效，重放残留的思考由下一轮轮末闸门自愈）。另注：签名思考（Anthropic/Gemini 需回放 signature 才能续接工具链）不适用删除思考档，生产环境为 OpenAI 兼容端点，无此约束。
 
-摘要档两个关键参数：`preserve_first_user_message=False`（长期群聊第一条用户消息无意义——历史上曾因 upstream 默认 True 导致「喵喵」复读事故）；`keep_user_messages=True` 时保留被摘要范围内最近的用户消息，`summary_keep_messages` 是用户消息与原样保留的尾部消息共享的名额（用户消息优先）。
+清理档重放的形态随 harness 版本变化：≥0.81 起 `compact_now` 经 `Agent.compact_history` 执行，产物里相邻请求按框架规则合并（发请求前本就会合并，线上请求不变），历史开头多一条清理说明（`CompactionPart`）。幸存的清理档 mark（未被之后的摘要 mark 支配）重放结果因此与升级前不同，相关会话升级后的首次请求前缀缓存失效一次；2026-12 的会话库副本里没有这种会话（唯一的清理档 mark 已被摘要 mark 支配）。
+
+摘要档保留被摘要范围内最近的用户消息：`keep_user_messages=True`，`summary_keep_messages` 是用户消息与原样保留的尾部消息共享的名额（用户消息优先）。首条用户消息不单独保留：harness ≥0.81 起不再接受 `preserve_first_user_message`，首条用户消息与其余消息一同被摘要（默认摘要模板的 Intent 段会转述用户最初的请求），与本项此前显式设为 `False` 的行为一致——长期群聊的第一条用户消息没有保留价值，历史上曾因 upstream 默认 `True` 导致「喵喵」复读事故。
 
 摘要档提示词从 `config/chat/CompactionSummary.md` 读入（聊天场景定制，替代 harness 面向编码助手的默认模板；须含 `{messages}` 占位符且无其它未转义花括号），缺失或非法时回退 harness 默认模板。harness 的增量更新指令（英文，`<previous-summary>` 锚点回填）固定追加在模板之后，不可配置。
 
@@ -45,8 +49,8 @@ DB 保留全量原始消息，压缩以事件（mark）形式落库、恢复时�
 - **请求前消息列表字节预算**：`send_and_wait` 在发起请求前估算消息列表（历史 + 本轮用户内容）的请求体字节；超过 `message_list_byte_budget` 时先做一次摘要压缩（`compact_by_message_list_budget`），压缩后仍超限则由 `RequestBudgetCapability` 本地拒绝。这是 2026-11-08 事故（图片把 DeepSeek 内联请求体推过 48 MiB）的预防路径。
 
 - **轮末压缩**是常规路径：在 `send_and_wait` 的 finally 里执行，传入 run 结束时的完整历史（避免重复 restore），失败只记日志不影响会话状态。此时 usage 锚点就是最终响应、其后没有新消息，天然免疫 run 内「锚点后字符启发式」的误估。
-- **在线应急阀**仅防单轮内上下文暴涨（如工具返回巨型内容）击穿窗口：`RecordingCompaction` 包住分层策略，按会话记录 run 内每次压缩的前后快照，run 结束由 `persist_run` 落库。`online_valve_fraction=None` 时用 `_NoopCapability` 占位，记录路径保持统一。记录前后快照必须各自拷贝：`TieredCompaction` 以 `ctx.messages[:] = ...` 原地替换列表，直接引用同一对象会让前后指纹永远相等、压缩事件静默丢失。
-- 手动压缩命令（`压缩会话`）经 `compact_now` 直接执行，不经过触发判断；`build_summary` 构造中 `max_fraction` 仅为满足构造校验（摘要档未启用时以 1.0 占位）。轮末、应急阀与手动三路共用 `build_remove_thinking` / `build_summary` 同一构造，保证策略行为与 mark 重放一致。
+- **在线应急阀**仅防单轮内上下文暴涨（如工具返回巨型内容）击穿窗口：`RecordingCompaction` 包住分层策略，按会话记录 run 内每次压缩的前后快照，run 结束由 `persist_run` 落库。`online_valve_fraction=None` 时用 `_NoopCapability` 占位，记录路径保持统一。记录前后快照必须各自拷贝：`EscalatingCompaction` 以 `ctx.messages[:] = ...` 原地替换列表，直接引用同一对象会让前后指纹永远相等、压缩事件静默丢失。应急阀内的摘要档经 `compact_now` 执行（独立的内嵌运行），用量由策略并入本轮 usage；摘要遇上模型侧故障（`SUMMARY_FAILURES`，与 harness 0.79 `skip_on` 的默认集一致）只结束这次压缩，保留零成本档结果继续轮次。
+- 手动压缩命令（`压缩会话`）经 `compact_now` 直接执行，不经过触发判断。轮末、应急阀与手动三路共用 `build_escalating` / `build_summary` 同一构造，保证策略行为与 mark 重放一致。harness ≥0.81 起 `compact_now` 是 `Agent.compact_history` 的薄封装（`'manual'` 语义：摘要失败抛出、产物必然应用；未发生压缩时返回原列表），并拒绝以未处理工具调用结尾的历史——轮次在工具执行中被中断就会留下这种尾部，三处摘要调用点因此都先经 `compactable_history` 按框架规则补全合成返回，否则这类会话每一轮末尾都压缩失败。
 
 ## 4. Token 估算
 
@@ -54,6 +58,8 @@ DB 保留全量原始消息，压缩以事件（mark）形式落库、恢复时�
 
 1. **图片按张计**：通用估算不把二进制 payload 当文本计数。以最近一条带 usage 的 `ModelResponse` 为锚点，锚点之后新增的图片按 `IMAGE_TOKEN_ESTIMATE`（1024 tokens/张，DeepSeek 视觉模型单张上限）计入——既不让本轮图片绕过阈值，也不按文件字节数严重高估。
 2. **已知缺口**：upstream 对 `ToolReturnPart` 的 `str(content)` 会把 bytes repr 成巨串（工具返回图片曾产生 47 万幻影 tokens 导致误触发）。未在本地修补，靠轮末压缩的锚点天然免疫（见 §3）；真危险场景仅剩「真实占用逼近窗口时应急阀内压缩打断任务」，属可接受的保底行为。
+
+压缩后的估算（pydantic-ai ≥2.81）：core 会在 `compact_now` 产物的摘要消息上标记「其后 N 条带 usage 的响应度量的是压缩前的请求」，`estimate_context_tokens` 不再把这些响应当锚点——新响应到达前估算回落到启发式口径，之后以新响应重新锚定。`estimate_post_compaction_tokens` 的补偿口径（锚定基线减去启发式口径的回收量）保留尾部内锚点的精确度量、偏保守，继续用于轮末/手动压缩的 `tokens_after` 与升级循环的停机判断。在线应急阀的原地改写不产生该标记，锚点语义与升级前相同：锚点高估改写后的历史，下一次真实响应重新锚定。
 
 ## 5. 请求预算（RequestBudgetCapability）
 
@@ -80,7 +86,7 @@ DB 保留全量原始消息，压缩以事件（mark）形式落库、恢复时�
 窗口来源优先级：显式配置 `context_window` > `/models` 元数据缓存（成功与失败结果都缓存，失败告警一次）> genai-prices > 回退 200k。manager 初始化时把解析结果 `model_copy` 进压缩参数：
 
 - 固化值进入 mark 指纹——窗口两侧都已知且不同时可被检测为参数漂移，restore 自动丢弃旧 marks 全量重放；窗口未知（`None`）不构成漂移（SESSION_STORE_DESIGN §6）；
-- `TieredCompaction` 不再每请求解析窗口（历史事故：解析在 run 内漂移导致阈值静默变化）；
+- `EscalatingCompaction` 不再每请求解析窗口（历史事故：解析在 run 内漂移导致阈值静默变化）；
 - 解析失败会告警（`pai_runtime.resolve_model_context_window`），不再静默：窗口未固化意味着轮末压缩跳过、应急阀阈值回退 200k、决策护栏关闭、摘要无法分块。提供方不开放 `/models` 时必须在模型配置里显式写 `context_window` 与 `max_output_tokens`。
 
 ## 8. 配置（CompactionConfig）
@@ -109,4 +115,5 @@ DB 保留全量原始消息，压缩以事件（mark）形式落库、恢复时�
 - 模型元数据（`/models`）获取失败的结果同样进入进程级缓存（每个端点+模型只告警一次），之后不再重试：瞬态失败造成的窗口未知要重启进程才恢复，生产上应在模型配置里显式写 `context_window` / `max_output_tokens` 规避（见 §7）。
 - `summary_keep_user_messages` 保留的用户消息内嵌二进制时原样保留，成本随之（工具返回的图片走 `view_image` 的 tool 通道而非用户消息，清工具结果即自愈，不受此影响）。
 - 摘要 marks 被清空后的大会话只能靠分块摘要重新生成摘要：会话的全量原始历史超过模型窗口时（大会话被全量复活后），新摘要要用多次大请求换回来，且替代的是原有摘要链。harness 0.77 及以前没有分块摘要，这种会话每一轮都以 `ContextBudgetError` 结束。
-
+- 幸存的旧清理档 mark 在 harness ≥0.81 下重放形态改变（见 §2），相关会话升级后的首次请求前缀缓存失效一次。
+- 在线压缩事件落库时会整段补写：pydantic-ai 在 run 开始时合并历史开头的相邻请求（摘要消息与其后的用户消息副本），恢复得到的历史与 run 内历史没有公共前缀，`persist_run` 判定为「被改写」——零成本档的在线压缩因此一律落快照 mark，并把压缩前的整段历史再写一遍进行库（2026-12 在会话库副本上实测：3998 行 → 5116 行）。run 开始时的合并在 pydantic-ai 2.79 上同样存在，与这次升级无关；应急阀触发罕见，暂未处理，处理方向是落库前对 `base` 做同一套归一化再对齐。

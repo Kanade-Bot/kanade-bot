@@ -92,8 +92,10 @@ _new_plugin("kanade_bot.plugins.tts", _tts_pkg, PluginManager())
 
 from pydantic_ai import Agent
 from pydantic_ai.capabilities import PrepareTools
+from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.messages import (
     BinaryContent,
+    CompactionPart,
     ModelMessage,
     ModelMessagesTypeAdapter,
     ModelRequest,
@@ -255,9 +257,12 @@ class RequestBudgetTest(unittest.IsolatedAsyncioTestCase):
             model=model,
         )
 
-        self.assertEqual(len(received), 1)
-        self.assertGreaterEqual(received[0], compaction_mod.MIN_OUTPUT_TOKENS)
-        self.assertLess(received[0], 25_000)
+        # 窗口 30k 扣掉 25k 输出预留后输入预算只有约 5k tokens，这段转录会分成 2 块
+        # 摘要（harness 0.79 起即如此）。块数不是本用例的重点：逐次断言继承到的设置
+        self.assertGreaterEqual(len(received), 1)
+        for max_tokens in received:
+            self.assertGreaterEqual(max_tokens, compaction_mod.MIN_OUTPUT_TOKENS)
+            self.assertLess(max_tokens, 25_000)
 
 
 class SummaryModelSettingsCompatTest(unittest.IsolatedAsyncioTestCase):
@@ -505,6 +510,11 @@ def fp(messages) -> bytes:
     return ModelMessagesTypeAdapter.dump_json(repair_messages(list(messages)))
 
 
+def _responses(messages) -> list[ModelResponse]:
+    """历史中的全部响应消息（dataclass 相等比较：内容与次序都不变才算相同）"""
+    return [m for m in messages if isinstance(m, ModelResponse)]
+
+
 def _uncleared(messages) -> set[str]:
     """尚未被清理的工具结果 id 集合"""
     return {
@@ -625,13 +635,21 @@ class CompactionDeterminismTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fp(first), fp(second), "重复应用应幂等")
 
     async def test_keeps_message_positions(self):
-        """就地清空内容而非删消息——消息结构与位置不变（前缀缓存仍命中）"""
+        """就地清空内容而非删消息：响应与其工具调用原样保留、次序不变
+
+        harness ≥0.81 起 `compact_now` 经 `Agent.compact_history` 执行，产物有
+        两处形态变化：相邻请求按框架规则合并（发请求前本就会合并，线上请求不
+        受影响），历史开头多一条清理说明（`CompactionPart`）。
+        """
         history = make_history(4)
         result = await compaction_mod.apply_strategy(
             history, compaction_mod.build_clear_mark(TEST_PARAMS)
         )
-        self.assertEqual(len(result), len(history))
+        self.assertEqual(_responses(result), _responses(history))
         self.assertLess(_uncleared(result), _uncleared(history))
+        # 3 组「工具结果 → 下一问」相邻请求被合并，另加 1 条清理说明
+        self.assertEqual(len(result), len(history) - 3 + 1)
+        self.assertIsInstance(result[0].parts[0], CompactionPart)
 
     async def test_keep_pairs_changes_result(self):
         """参数漂移确实会改变结果（所以必须把参数记进 mark）"""
@@ -715,19 +733,125 @@ class RemoveThinkingTest(unittest.IsolatedAsyncioTestCase):
     async def test_min_reclaim_floor_online_only(self):
         """收益下限仅在线生效：不足时原样跳过；重放构造无条件执行"""
         history = make_thinking_history(1)
-        model, _ = _make_model([resp_text("ok")])
 
         floored = compaction_mod.build_remove_thinking(
             CompactionParams(min_clear_tokens=10**9), online=True
         )
-        self.assertIs(await compact_now(floored, history, model=model), history, "收益不足应跳过")
+        self.assertIs(floored.compact(history), history, "收益不足应跳过")
 
         replay = compaction_mod.build_remove_thinking(
             CompactionParams(min_clear_tokens=10**9), online=False
         )
-        self.assertIsNot(
-            await compact_now(replay, history, model=model), history, "重放构造不受下限影响"
+        self.assertIsNot(replay.compact(history), history, "重放构造不受下限影响")
+
+
+class EscalatingCompactionTest(unittest.IsolatedAsyncioTestCase):
+    """本地分层压缩（`EscalatingCompaction`）：触发与升级循环，替代 harness `TieredCompaction`
+
+    harness ≥0.81 把「何时压缩」从策略里拿走，`TieredCompaction` 的各档必须是
+    产出 `CompactionPart` 的 `compact_history` 处理器；零成本档不注入可见内容，
+    升级循环因此本地实现。语义与 harness 0.79 一致：逐档执行、每档后重估、
+    降到目标以内即停。
+    """
+
+    @staticmethod
+    def _params(window: int) -> CompactionParams:
+        return CompactionParams(
+            context_window=window,
+            min_clear_tokens=1,
+            summary_target_fraction=0.5,
+            summary_keep_messages=2,
+            summary_keep_user_messages=False,
         )
+
+    async def test_below_target_untouched(self):
+        """估算不超过目标：不压缩，返回同一列表，不调摘要模型"""
+        params = self._params(10**9)
+        strategy = compaction_mod.build_escalating(params, target_fraction=0.5)
+        model, scripted = _make_model([resp_text("不应被调用")])
+        history = make_thinking_history(3)
+
+        self.assertIs(await strategy.compact(history, model=model), history)
+        self.assertEqual(scripted.sent, [])
+
+    async def test_zero_tier_short_circuits_summary(self):
+        """删除思考后已降到目标以内：不升摘要档，产物可由 remove_thinking mark 重放"""
+        history = make_thinking_history(3)
+        params = self._params(100_000)
+        removed = compaction_mod.build_remove_thinking(params, online=False).compact(history)
+        # 历史无 usage 锚点：估算即启发式计数。目标落在删除后与删除前之间
+        before, after = estimate_token_count(history), estimate_token_count(removed)
+        strategy = compaction_mod.build_escalating(
+            params, target_fraction=(before + after) / 2 / 100_000
+        )
+        model, scripted = _make_model([resp_text("不应被调用")])
+
+        out = await strategy.compact(history, model=model)
+
+        self.assertEqual(scripted.sent, [], "零成本档已达标，不应调用摘要模型")
+        self.assertEqual(_thinking_texts(out), [])
+        self.assertEqual(fp(out), fp(removed), "与恢复重放共用同一纯函数")
+
+    async def test_zero_tier_then_summary(self):
+        """零成本档回收不足：升摘要档，摘要的输入是去思考后的历史"""
+        history = make_thinking_history(3)
+        params = self._params(100_000)
+        model, scripted = _make_model([resp_text("这是摘要")])
+        # 目标低于删除思考后的估算：必须继续升摘要档
+        removed = compaction_mod.build_remove_thinking(params, online=False).compact(history)
+        strategy = compaction_mod.build_escalating(
+            params, target_fraction=estimate_token_count(removed) / 2 / 100_000
+        )
+
+        out = await strategy.compact(history, model=model)
+
+        self.assertEqual(len(scripted.sent), 1)
+        self.assertNotIn("oldthink0", scripted.sent[0].decode(), "摘要转录不应含思考输出")
+        self.assertEqual(compaction_mod.extract_summary(out), "这是摘要")
+        self.assertEqual(_thinking_texts(out), [])
+
+    async def test_summary_disabled_only_removes_thinking(self):
+        """摘要档未启用：只做删除思考，估算仍超目标也不调模型"""
+        params = self._params(100_000).model_copy(update={"summary_target_fraction": None})
+        strategy = compaction_mod.build_escalating(params, target_fraction=0.0001)
+        model, scripted = _make_model([resp_text("不应被调用")])
+
+        out = await strategy.compact(make_thinking_history(3), model=model)
+
+        self.assertEqual(scripted.sent, [])
+        self.assertEqual(_thinking_texts(out), [])
+
+
+def _dangling_tail() -> ModelResponse:
+    """以未处理工具调用结尾的响应（轮次在工具执行中被中断的形态）"""
+    return ModelResponse(
+        parts=[ToolCallPart(tool_name="t", args={"i": 9}, tool_call_id="dangling")],
+        finish_reason="stop",
+    )
+
+
+class CompactableHistoryTest(unittest.IsolatedAsyncioTestCase):
+    """`compactable_history`：`compact_now` 拒绝以未处理工具调用结尾的历史"""
+
+    async def test_untouched_when_compactable(self):
+        history = make_history(2)
+        self.assertIs(compaction_mod.compactable_history(history), history)
+        empty: list[ModelMessage] = []
+        self.assertIs(compaction_mod.compactable_history(empty), empty)
+
+    async def test_dangling_calls_closed_out_for_compact_now(self):
+        history = [*make_history(2), _dangling_tail()]
+        source = compaction_mod.compactable_history(history)
+        self.assertIsInstance(source[-1], ModelRequest, "应补全合成工具返回")
+
+        summary_model, _ = _make_model([resp_text("这是摘要")])
+        out = await compact_now(
+            compaction_mod.build_summary(CompactionParams(summary_keep_messages=2)),
+            source,
+            model=summary_model,
+        )
+        self.assertIsNot(out, source)
+        self.assertEqual(compaction_mod.extract_summary(out), "这是摘要")
 
 
 # ===== SessionStore =====
@@ -762,7 +886,9 @@ class SessionStoreTest(unittest.IsolatedAsyncioTestCase):
         await self.store.add_compaction_mark("c1", mark)
 
         restored = await self.store.restore("c1", params=TEST_PARAMS)
-        self.assertEqual(len(restored), len(history), "消息条数应保持不变")
+        # harness ≥0.81：清理档重放合并相邻请求并多一条清理说明，条数少于原始条数
+        self.assertLess(len(restored), len(history))
+        self.assertEqual(_responses(restored), _responses(history), "响应消息不受影响")
         self.assertLess(_uncleared(restored), _uncleared(history), "旧工具结果应已清空")
         self.assertEqual(await self.store.count("c1"), len(history), "DB 保留全量")
         self.assertEqual(fp(await self.store.load("c1")), fp(history))
@@ -1446,7 +1572,7 @@ class ManualCompactionTest(unittest.IsolatedAsyncioTestCase):
 
 
 class PostCompactionEstimateTest(unittest.IsolatedAsyncioTestCase):
-    """压缩后估算：usage 锚点位于保留尾部内时，直接估算不体现回收（196558→196558 事故）"""
+    """压缩后估算：usage 锚点位于保留尾部内时的回收补偿（196558→196558 事故）"""
 
     @staticmethod
     def _anchored_history() -> list[ModelMessage]:
@@ -1477,9 +1603,10 @@ class PostCompactionEstimateTest(unittest.IsolatedAsyncioTestCase):
 
         est_before = estimate_context_tokens(history)
         self.assertEqual(est_before, 90_500, "锚点 = input+output，覆盖全部前文")
-        # 事故复现：锚点响应位于保留尾部内，其 usage 度量的是压缩前的请求，
-        # 压缩改写对锚点不可见 → 直接对产物估算与压缩前完全相同
-        self.assertEqual(estimate_context_tokens(compacted), est_before)
+        # 2.81 起 core 会在摘要消息上标记「其后 N 条响应的 usage 度量的是压缩前的
+        # 请求」，估算不再把它们当锚点，直接估算回落到启发式口径。补偿口径保留
+        # 尾部内锚点的精确度量，更贴近真实占用，二者各算各的
+        self.assertLess(estimate_context_tokens(compacted), est_before)
 
         est_after = compaction_mod.estimate_post_compaction_tokens(history, compacted)
         reclaimed = estimate_token_count(history) - estimate_token_count(compacted)
@@ -1677,6 +1804,35 @@ class TurnEndCompactionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(_thinking_texts(restored), [], "思考输出应全部删除")
         self.assertLess(len(restored), len(history), "纯思考响应应整条删除")
 
+    async def test_dangling_tool_calls_compacted(self):
+        """历史以未处理工具调用结尾：先补全合成返回再摘要，落快照 mark
+
+        harness ≥0.81 的 `compact_now` 拒绝这类历史（抛 `UserError`）；不补全的
+        话，轮次在工具执行中被中断的会话每一轮末尾都压缩失败。
+        """
+        store = SessionStore(self.db)
+        history = [*make_history(3), _dangling_tail()]
+        await store.append("c1", history)
+        params = CompactionParams(
+            trigger_fraction=0.8,
+            context_window=600,
+            keep_pairs=3,
+            min_clear_tokens=1,
+            summary_target_fraction=0.9,
+            summary_keep_messages=2,
+            summary_keep_user_messages=False,
+        )
+        model, _ = _make_model([resp_text("这是摘要")])
+
+        info = await compaction_mod.compact_between_turns(store, "c1", params, history, model=model)
+
+        self.assertIsNotNone(info)
+        self.assertEqual(info["strategy"], "summarizing")
+        marks = await store.load_compaction_marks("c1")
+        self.assertEqual(marks[0].strategy, "summarizing")
+        restored = await SessionStore(self.db).restore("c1", params=params)
+        self.assertEqual(compaction_mod.extract_summary(restored), "这是摘要")
+
     async def test_summary_tier_records_snapshot_mark(self):
         """零成本档无事可做时升摘要档：落快照 mark，恢复直接用快照"""
         store = SessionStore(self.db)
@@ -1772,6 +1928,28 @@ class OnlineValveTest(unittest.IsolatedAsyncioTestCase):
             "在线压缩关闭时思考输出应原样保留",
         )
 
+    async def test_valve_below_threshold_noop(self):
+        """估算未超应急阈值：不压缩、不记录事件"""
+        params = CompactionParams(
+            trigger_fraction=0.5,
+            context_window=10**9,
+            keep_pairs=1,
+            min_clear_tokens=1,
+            online_valve_fraction=0.5,
+        )
+        recorder = compaction_mod.build_compaction_capability(params)
+        agent, _ = build_agent([resp_text("ok")], recorder, params=params)
+        history = make_thinking_history(3)
+
+        result = await agent.run("问题", message_history=history, deps=DEPS_C1)
+
+        self.assertEqual(recorder.take_events("c1"), [])
+        self.assertEqual(
+            len(_thinking_texts(result.all_messages())),
+            len(_thinking_texts(history)),
+            "未超阈值时思考输出应原样保留",
+        )
+
     async def test_valve_fires_over_threshold(self):
         """估算超过应急阈值时 run 内压缩并记录事件"""
         params = CompactionParams(
@@ -1785,6 +1963,45 @@ class OnlineValveTest(unittest.IsolatedAsyncioTestCase):
         agent, _ = build_agent([resp_text("ok")], recorder, params=params)
         await agent.run("问题", message_history=make_thinking_history(3), deps=DEPS_C1)
         self.assertTrue(recorder.take_events("c1"), "超过应急阈值应记录压缩事件")
+
+    async def test_valve_tolerates_summary_failure(self):
+        """应急阀内摘要失败：只结束这次压缩，不中断轮次，保留零成本档结果"""
+        params = CompactionParams(
+            trigger_fraction=0.5,
+            context_window=1000,
+            keep_pairs=1,
+            min_clear_tokens=1,
+            online_valve_fraction=0.05,  # 目标仅 50 tokens：删除思考后仍超，必然尝试摘要
+            summary_target_fraction=0.9,
+            summary_keep_messages=2,
+        )
+        recorder = compaction_mod.build_compaction_capability(params)
+        calls = 0
+
+        def answer(messages, info):
+            nonlocal calls
+            calls += 1
+            if calls == 1:  # 首个请求来自摘要档
+                raise ModelAPIError(model_name="summary-endpoint", message="模拟摘要端点故障")
+            return resp_text("ok")
+
+        agent = Agent(
+            FunctionModel(answer), capabilities=[recorder, PrepareTools(lambda ctx, defs: defs)]
+        )
+
+        result = await agent.run("问题", message_history=make_thinking_history(3), deps=DEPS_C1)
+
+        self.assertEqual(calls, 2, "摘要失败后主模型请求照常发出")
+        self.assertEqual(
+            [p.content for p in result.all_messages()[-1].parts if isinstance(p, TextPart)], ["ok"]
+        )
+        events = recorder.take_events("c1")
+        self.assertEqual(len(events), 1, "零成本档生效，应记录一次压缩事件")
+        self.assertEqual(_thinking_texts(events[0].post), [])
+        self.assertFalse(
+            any(isinstance(p, CompactionPart) for m in events[0].post for p in m.parts),
+            "摘要失败不应留下半成品",
+        )
 
 
 # ===== 流式 =====

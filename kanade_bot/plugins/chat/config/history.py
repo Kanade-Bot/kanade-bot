@@ -83,7 +83,11 @@ class CompactionConfig(AttrDocModel):
     """
 
     summary_target_fraction: float | None = None
-    """`TieredCompaction` 的停止预算（上下文占用比例）；None 表示不启用摘要档"""
+    """分层压缩的停止预算（上下文占用比例）；None 表示不启用摘要档
+
+    启用后轮末压缩先删除思考，估算仍高于本预算才升摘要档；None 时轮末只做
+    删除思考（闸门为`trigger_fraction`）。
+    """
 
     summary_model: str | None = None
     """摘要使用的模型 ID；`None` 表示继承主模型"""
