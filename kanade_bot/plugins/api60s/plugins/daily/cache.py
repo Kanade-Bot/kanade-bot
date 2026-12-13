@@ -27,11 +27,11 @@ class Daily60sCache:
 
 daily60s_cache = Daily60sCache()
 
-# 每天 09:05（Asia/Shanghai）预缓存当日图片
+# 每天预缓存当日图片
 scheduler.add_job(
     daily60s_cache.refresh,
     "cron",
-    hour=9,
-    minute=5,
+    hour=10,
+    minute=0,
     timezone="Asia/Shanghai",
 )

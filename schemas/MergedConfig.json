@@ -3012,11 +3012,17 @@
       "title": "Alconna Use Origin",
       "type": "boolean"
     },
-    "api60s_base_url": {
-      "default": "https://60s.viki.moe",
-      "description": "60s API Base URL",
-      "title": "Api60S Base Url",
-      "type": "string"
+    "api60s_base_urls": {
+      "default": [
+        "https://60s.viki.moe"
+      ],
+      "description": "60s API Base URL 列表，按优先级从高到低排列；靠前站点不可用时自动切换到靠后站点",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Api60S Base Urls",
+      "type": "array"
     },
     "api60s_fun_cache_file": {
       "default": "cache.json",
