@@ -49,6 +49,8 @@ class ScopedConfig(AttrDocModel):
     """橘鸦AI早报渲染图缓存目录名"""
     juya_daily_render_images: bool = False
     """是否下载橘鸦AI早报配图并渲染进长图；关闭时仅渲染文字，速度快且不依赖图床"""
+    deepseek_monitor_config_file: str = "deepseek_monitor_config.json"
+    """DeepSeek监控的群监听配置文件名"""
 
     @property
     def fallback_icon_file_path(self) -> Path:
@@ -99,6 +101,11 @@ class ScopedConfig(AttrDocModel):
     def juya_daily_image_cache_dir_path(self) -> Path:
         """橘鸦AI早报渲染图缓存目录路径"""
         return get_plugin_cache_file(self.juya_daily_image_cache_dir)
+
+    @property
+    def deepseek_monitor_config_file_path(self) -> Path:
+        """DeepSeek监控的群监听配置文件路径"""
+        return get_plugin_config_file(self.deepseek_monitor_config_file)
 
 
 class Config(BaseModel):
@@ -174,4 +181,21 @@ class PresetReactionConfig(AttrDocModel):
 generate_schema(PresetReactionConfig)
 preset_reaction_cfg = load_register_model_from_file(
     PresetReactionConfig, cfg.preset_reaction_config_file_path
+)
+
+
+type DeepSeekTargetType = Literal["chat", "official", "harness", "platform", "docs", "fingerprints"]
+"""DeepSeek监控可监听的数据类型，对应monitor.deepseek.bar的六个分类"""
+
+
+class DeepSeekMonitorConfigs(AttrDocModel):
+    """DeepSeek监控的群监听配置"""
+
+    groups: dict[int, list[DeepSeekTargetType]] = {}
+    """群监听配置字典，键为群号，值为该群监听的数据类型列表"""
+
+
+generate_schema(DeepSeekMonitorConfigs)
+deepseek_monitor_configs = load_register_model_from_file(
+    DeepSeekMonitorConfigs, cfg.deepseek_monitor_config_file_path
 )

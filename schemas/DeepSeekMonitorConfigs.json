@@ -1,0 +1,32 @@
+{
+  "$defs": {
+    "DeepSeekTargetType": {
+      "enum": [
+        "chat",
+        "official",
+        "harness",
+        "platform",
+        "docs",
+        "fingerprints"
+      ],
+      "type": "string"
+    }
+  },
+  "description": "DeepSeek监控的群监听配置",
+  "properties": {
+    "groups": {
+      "additionalProperties": {
+        "items": {
+          "$ref": "#/$defs/DeepSeekTargetType"
+        },
+        "type": "array"
+      },
+      "default": {},
+      "description": "群监听配置字典，键为群号，值为该群监听的数据类型列表",
+      "title": "Groups",
+      "type": "object"
+    }
+  },
+  "title": "DeepSeekMonitorConfigs",
+  "type": "object"
+}

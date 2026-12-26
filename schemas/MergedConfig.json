@@ -2781,6 +2781,12 @@
           "description": "是否下载橘鸦AI早报配图并渲染进长图；关闭时仅渲染文字，速度快且不依赖图床",
           "title": "Juya Daily Render Images",
           "type": "boolean"
+        },
+        "deepseek_monitor_config_file": {
+          "default": "deepseek_monitor_config.json",
+          "description": "DeepSeek监控的群监听配置文件名",
+          "title": "Deepseek Monitor Config File",
+          "type": "string"
         }
       },
       "title": "ScopedConfig",
@@ -3475,7 +3481,7 @@
         }
       ],
       "default": "INFO",
-      "description": "NoneBot 日志输出等级，可以为 `int` 类型等级或等级名称。\n\n    参考 [记录日志](https://nonebot.dev/docs/appendices/log)，[loguru 日志等级](https://loguru.readthedocs.io/en/stable/api/logger.html#levels)。\n\n    :::tip 提示\n    日志等级名称应为大写，如 `INFO`。\n    :::\n\n    用法:\n        ```conf\n        LOG_LEVEL=25\n        LOG_LEVEL=INFO\n        ```",
+      "description": "NoneBot 日志输出等级，可以为 `int` 类型等级或等级名称。\n\n    参考 [记录日志](https://nonebot.dev/docs/appendices/log)，[loguru 日志等级](https://loguru.readthedocs.io/en/stable/api/logger.html#levels)。\n\n    :::tip[提示]\n    日志等级名称应为大写，如 `INFO`。\n    :::\n\n    用法:\n        ```conf\n        LOG_LEVEL=25\n        LOG_LEVEL=INFO\n        ```",
       "title": "Log Level"
     },
     "mindle": {
@@ -4129,7 +4135,8 @@
         "gpu_daily_image_cache_dir": "gpu_daily_images",
         "juya_daily_cache_file": "juya_daily_cache.json",
         "juya_daily_image_cache_dir": "juya_daily_images",
-        "juya_daily_render_images": false
+        "juya_daily_render_images": false,
+        "deepseek_monitor_config_file": "deepseek_monitor_config.json"
       }
     },
     "tts": {

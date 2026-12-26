@@ -189,3 +189,12 @@ juya_daily = on_command(
     block=True,
 )
 register_matcher(juya_daily, "橘鸦AI早报")
+
+deepseek_monitor = on_command(
+    "监控DeepSeek",
+    aliases={"deepseek_monitor", "监控deepseek"},
+    priority=2,
+    permission=SUPERUSER,
+    block=True,
+)
+register_matcher(deepseek_monitor, "监控DeepSeek")

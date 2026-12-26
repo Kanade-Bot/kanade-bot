@@ -22,6 +22,14 @@ from kanade_bot.utils.onebot11 import get_msg_emoji_likes, send_poke, set_msg_em
 from kanade_bot.utils.parse import parse_arg_message
 
 from .config import preset_reaction_cfg
+from .deepseek_monitor import (
+    POLL_INTERVAL_MINUTES,
+    TARGET_NAMES,
+    TARGET_TYPES,
+    parse_listen_args,
+    remove_listener,
+    set_listener,
+)
 from .gpu_daily import (
     MAX_LOOKBACK,
     download_gpu_daily_images,
@@ -42,6 +50,7 @@ from .juya_daily import (
 )
 from .matcher import (
     add_a_schedule,
+    deepseek_monitor,
     gpu_daily,
     image_edit,
     image_generation,
@@ -630,4 +639,28 @@ async def _(event: Event, arg_msg: Message = CommandArg()):
 
     await juya_daily.finish(
         f"{header}AI 早报 {issue_date}\n\n{overview_text(markdown)}\n\n{footer}"
+    )
+
+
+@deepseek_monitor.handle()
+async def _(event: Event, arg_msg: Message = CommandArg()):
+    if not isinstance(event, OneBotGroupMessageEvent):
+        await deepseek_monitor.finish("请在群聊中使用本命令")
+    group_id = event.group_id
+    try:
+        types = parse_listen_args(arg_msg.extract_plain_text())
+    except ValueError as e:
+        await deepseek_monitor.finish(str(e))
+
+    if types is None:
+        removed = remove_listener(group_id)
+        await deepseek_monitor.finish(
+            "已关闭本群的 DeepSeek 监控" if removed else "本群没有开启 DeepSeek 监控"
+        )
+
+    existed = set_listener(group_id, types)
+    names = "、".join(TARGET_NAMES[target] for target in TARGET_TYPES if target in types)
+    action = "已更新本群监控的 DeepSeek 更新类型" if existed else "已在本群监控 DeepSeek 更新"
+    await deepseek_monitor.finish(
+        f"{action}：{names}\n每 {POLL_INTERVAL_MINUTES} 分钟检查一次，只推送此后新出现的变更"
     )
