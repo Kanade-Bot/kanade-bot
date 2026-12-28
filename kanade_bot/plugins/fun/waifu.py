@@ -130,7 +130,7 @@ async def query_lolicon_waifus(json_str: str = "{}") -> list[str]:
     return urls
 
 
-LOLI_API_URL = "https://www.loliapi.com/bg/?type=url"
+LOLI_API_URL = "https://api.loliapi.com/bg/?type=url"
 
 
 async def random_loli_waifu() -> str:

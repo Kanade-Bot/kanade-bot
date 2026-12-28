@@ -233,6 +233,7 @@ async def _get_send_waifu_onebot(matcher: type[Matcher]) -> bytes:
     try:
         url, image = await _random_loli_waifu_with_retry()
     except Exception as e:
+        logger.opt(exception=True).warning(f"获取老婆图片失败：{e}")
         await matcher.finish(f"获取图片失败：{e}")
 
     try:
