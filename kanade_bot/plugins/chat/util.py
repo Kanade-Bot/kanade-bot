@@ -65,11 +65,12 @@ def is_banned(id: str, ban_type: BanType, platform: PlatformType) -> bool:
 def make_request_biller(
     platform: PlatformType | None, user_id: str | None, turn_start: datetime
 ) -> UsageCallback:
-    """构造按请求计费回调：每收到一份usage就结算一次（扣费允许至负数）
+    """构造按请求计费回调：每收到一份可计费用量就结算一次（扣费允许至负数）
 
     被动回复与定时任务主动唤醒共用；峰谷按轮次开始时刻判定。usage由
-    `RequestBillingCapability` 在每个模型请求完成时传来（首请求免费豁免的请求与
-    空响应不传），run内应急压缩的摘要用量在run结束时合并传一次。
+    `RequestBillingCapability` 在每个模型请求完成时传来，`input_tokens` 是该请求的
+    本轮新增输入（用户消息 + run 内工具返回；历史、系统提示词、工具 schema 无论
+    缓存是否命中都不计），空响应不传，run内应急压缩的摘要请求不计费。
     """
 
     def bill(usage: RunUsage) -> None:

@@ -20,7 +20,6 @@ from kanade_bot.utils.session import SessionInfo
 
 from ..config import cfg
 from .deps import ChatDeps
-from .first_request_free import first_request_free
 from .history import RequestBudgetCapability, SessionStore, build_compaction_capability
 from .history.gate_store import GateStore
 from .memory import MemoryStore
@@ -64,7 +63,6 @@ class ChatSessionManager:
             self.compaction_params,
             output_upper_tokens=self.output_upper_tokens,
             model_settings=self.model_settings,
-            on_compacted=first_request_free.arm,
         )
         self.request_budget = RequestBudgetCapability(
             context_window=self.compaction_params.context_window,
@@ -82,13 +80,10 @@ class ChatSessionManager:
         """MCP 工具集"""
         self.sandbox_manager: SandboxManager | None = None
 
-        # 挂载顺序即 after_model_request 的逆序执行顺序：按请求结算必须排在
-        # first_request_free 之后（先于豁免钩子看到未兑现的名额），见 RequestBillingCapability
         capabilities: list[AbstractCapability] = [
             self.compaction,
             self.request_budget,
-            first_request_free,
-            RequestBillingCapability(first_request_free),
+            RequestBillingCapability(),
         ]
         if cfg.sandbox.enabled:
             self.sandbox_manager = SandboxManager()

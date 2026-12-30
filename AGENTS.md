@@ -149,11 +149,7 @@ finally 轮末压缩 + 落库（`persist_run`）。逐步细节见 `AGENT_DESIGN
    未点名消息进不了缓冲区与主动回复流水线；不要改回 `nonebot.rule.to_me()`。进入聊天
    的消息由 `chat_message` 给出、`send_message_in_chunks` 写回 `event.message`（只去掉
    开头的 reply 段）→ `AGENT_DESIGN.md` §3.1
-10. **capability 挂载顺序**：`after_model_request` 逆序执行（后挂载者先跑）。manager 的
-    `capabilities` 里按请求结算（`RequestBillingCapability`）必须排在 `first_request_free`
-    之后——它靠先于豁免钩子看到未兑现的名额来跳过被豁免的请求。测试用的 Agent 是自行
-    拼装的，改 manager 里的顺序不会被测试拦住 → `AGENT_DESIGN.md` §5
-11. **压缩的触发与升级循环在本地**（`EscalatingCompaction`，替代 harness
+10. **压缩的触发与升级循环在本地**（`EscalatingCompaction`，替代 harness
     `TieredCompaction`）：零成本档 `RemoveThinking` 是纯函数，不实现 core 的
     `compact_history`（该契约要求产物携带 `CompactionPart`，零成本档就无法
     无感重放）；在线、轮末与恢复重放共用 `RemoveThinking.compact` →
@@ -171,9 +167,13 @@ finally 轮末压缩 + 落库（`persist_run`）。逐步细节见 `AGENT_DESIGN
 - 绕开插件链的单测用假包链（`kchat.agent.__path__=[真实目录]` + sys.modules 桩），
   先例见 `tests/chat/test_mirage_backend.py` / `test_pai_agent.py`
 - 被测模块自身没有相对导入时，直接按文件路径加载即可（`spec_from_file_location`），
-  先例见 `tests/chat/test_first_request_free.py` / `test_to_me.py`
+  先例见 `tests/chat/test_request_billing.py` / `test_to_me.py`
 - driver 用 `~fastapi`（`~none` 没有 app，localstore 会 assert 失败）
-- `FunctionModel` 测试模型会合成 usage 锚点：断言 output 只能 >0；触发在线压缩
+- `FunctionModel` 测试模型会合成 usage 锚点：断言 output 只能 >0；流式路径还会在
+  注入的 usage 上再加流式文本的估算 token（脚本 output 10 实测 11），涉及输出的
+  预期用实测值推，脚本 usage 要物理自洽（下一请求 input = 上一请求 input + output
+  + 新增），先例见 `test_pai_agent.py::RequestBillingTest`；纯文本流的 finish_reason
+  恒为 None，要触发续写分支得在 `request_stream` 里手动赋值；触发在线压缩
   须显式压低 online_valve_fraction（要真的走到 LLM 摘要档，还得设 summary_target_fraction，
   并把 summary_keep_messages 调小到保留尾部之外有可摘要的历史）
 - 涉及渲染的测试需 `render={"provider":"playwright","startup":"off",

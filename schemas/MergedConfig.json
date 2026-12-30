@@ -1889,11 +1889,11 @@
       "type": "object"
     },
     "TokenBillingConfig": {
-      "description": "按Token计费配置（单位：水晶/千token）",
+      "description": "按Token计费配置（单位：水晶/千token）\n\n输入侧只计本轮新增（用户消息与工具返回）；历史消息、系统提示词、工具 schema\n无论缓存是否命中都不计费。",
       "properties": {
         "peak_input_per_1k": {
           "default": 12,
-          "description": "高峰时段 缓存未命中输入",
+          "description": "高峰时段 输入（本轮新增）",
           "title": "Peak Input Per 1K",
           "type": "number"
         },
@@ -1905,7 +1905,7 @@
         },
         "off_peak_input_per_1k": {
           "default": 6,
-          "description": "空闲时段 缓存未命中输入",
+          "description": "空闲时段 输入（本轮新增）",
           "title": "Off Peak Input Per 1K",
           "type": "number"
         },

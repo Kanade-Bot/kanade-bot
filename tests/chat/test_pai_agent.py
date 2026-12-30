@@ -117,7 +117,6 @@ from pydantic_ai_harness.compaction import (
 )
 
 from kanade_bot.plugins.chat.agent import history as compaction_mod
-from kanade_bot.plugins.chat.agent.first_request_free import first_request_free
 from kanade_bot.plugins.chat.agent.history.store import SessionStore
 from kanade_bot.plugins.chat.agent.proactive import executor as proactive_executor
 from kanade_bot.plugins.chat.agent.proactive.gate_history import (
@@ -2220,7 +2219,11 @@ class SessionCacheStatsTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("cache", stats)
 
 
-# ===== 重置/压缩后首次模型请求免费 + 按请求结算 =====
+# ===== 按请求结算 =====
+
+
+BILLING_SCHEMA_TOKENS = 25_240
+"""系统提示词 + 工具 schema 的量级（生产会话库实测：无历史的首个请求 25240 token）"""
 
 
 def make_settlement_session(
@@ -2231,24 +2234,13 @@ def make_settlement_session(
     model: UsageScriptedModel | None = None,
     params: CompactionParams | None = None,
 ) -> tuple[ChatSession, UsageScriptedModel]:
-    """与 manager 同构挂载顺序的最小 ChatSession：压缩 → 首请求免费 → 按请求结算
-
-    `RequestBillingCapability` 必须排在 `first_request_free` 之后（钩子链逆序
-    执行，它才能先于豁免钩子看到未兑现的名额），这里保持与 manager 相同的相对顺序。
-    """
+    """与 manager 同构挂载顺序的最小 ChatSession：压缩 → 按请求结算"""
     compaction_params = params or NOOP_PARAMS
-    recorder = compaction_mod.build_compaction_capability(
-        compaction_params, on_compacted=first_request_free.arm
-    )
+    recorder = compaction_mod.build_compaction_capability(compaction_params)
     model = model if model is not None else UsageScriptedModel(script)
     agent: Agent = Agent(
         model,
-        capabilities=[
-            recorder,
-            first_request_free,
-            RequestBillingCapability(first_request_free),
-            PrepareTools(lambda ctx, defs: defs),
-        ],
+        capabilities=[recorder, RequestBillingCapability(), PrepareTools(lambda ctx, defs: defs)],
     )
 
     @agent.tool_plain
@@ -2278,133 +2270,6 @@ async def run_billed_turn(
     async for _ in session.send_and_wait(info, prompt, bot_id="b1", on_usage=billed.append):
         pass
     return billed
-
-
-class FirstRequestFreeTest(unittest.IsolatedAsyncioTestCase):
-    """`first_request_free`：压缩/重置登记 → 下一条模型请求usage豁免 → 该请求不进入计费回调
-
-    名额不分被动/定时/主动触发线（严格意义的第一条模型请求，谁先来谁兑现）。
-    本类直接断言计费回调收到的usage列表，与 `make_request_biller` 的扣费解耦。
-    """
-
-    def setUp(self):
-        first_request_free.clear()
-        self.addCleanup(first_request_free.clear)
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.store = SessionStore(Path(self.tmp.name) / "sessions")
-
-    def _make_session(
-        self, script: list[tuple[ModelResponse, RequestUsage]], conv_id: str = "c1"
-    ) -> ChatSession:
-        session, _ = make_settlement_session(script, self.store, conv_id)
-        return session
-
-    async def _turn(
-        self, session: ChatSession, prompt: str, info: SessionInfo = STATS_SESSION_INFO
-    ) -> list[RunUsage]:
-        return await run_billed_turn(session, prompt, info)
-
-    async def test_arm_all_existing_sessions_waive_each_next_request(self):
-        """全员登记（「全员首请求免费」命令的组成）：有库的会话各自免下一条请求，无库的不受影响"""
-        s1 = self._make_session(
-            [
-                resp_usage("a1", input_tokens=500, cache_read_tokens=0),
-                resp_usage("a2", input_tokens=700, cache_read_tokens=0),
-            ]
-        )
-        s2 = self._make_session(
-            [resp_usage("b1", input_tokens=900, cache_read_tokens=0)], conv_id="c2"
-        )
-        await self._turn(s1, "问题1")  # 此刻只有 c1 有会话库
-
-        first_request_free.arm_all(self.store.registry.existing_conv_ids())
-
-        self.assertTrue(first_request_free.is_armed("c1"))
-        self.assertFalse(first_request_free.is_armed("c2"), "没有会话库的会话不在登记范围")
-        self.assertEqual(await self._turn(s1, "问题2"), [], "被豁免的请求不进入计费回调")
-        self.assertFalse(first_request_free.is_armed("c1"), "名额应已兑现")
-
-        info_c2 = SessionInfo(session_id="c2", nickname="测试者", user_id="u2")
-        usage = await self._turn(s2, "问题1", info=info_c2)
-        self.assertEqual([u.input_tokens for u in usage], [900])
-
-    async def test_no_freebie_without_arm(self):
-        """未登记名额：全额计费，行为与改动前一致"""
-        session = self._make_session([resp_usage("回答1", input_tokens=500, cache_read_tokens=100)])
-        usage = await self._turn(session, "问题1")
-        self.assertEqual(len(usage), 1, "单个模型请求结算一次")
-        self.assertEqual(usage[0].input_tokens, 500)
-        # FunctionModel 会为每个响应合成 +1 输出的 usage 锚点，输出精确值不作断言
-        self.assertGreater(usage[0].output_tokens, 0)
-
-    async def test_armed_first_request_fully_waived(self):
-        """登记后下一轮首个（也是唯一）请求全额豁免，兑现后恢复全额计费"""
-        session = self._make_session(
-            [
-                resp_usage("回答1", input_tokens=500, cache_read_tokens=100),
-                resp_usage("免费轮", input_tokens=1000, cache_read_tokens=800),
-                resp_usage("回答3", input_tokens=300, cache_read_tokens=0),
-            ]
-        )
-        await self._turn(session, "问题1")
-
-        first_request_free.arm("c1")  # 模拟压缩/重置事件登记
-        self.assertEqual(await self._turn(session, "问题2"), [], "被豁免的请求不产生计费回调")
-        self.assertFalse(first_request_free.is_armed("c1"), "名额应已兑现")
-
-        usage = await self._turn(session, "问题3")
-        self.assertEqual([u.input_tokens for u in usage], [300], "名额已消耗，恢复全额计费")
-
-    async def test_empty_response_is_not_billed(self):
-        """空响应不结算：被回退的首个请求（恰好被豁免）不产生回调，重发请求正常计费"""
-        empty = (
-            ModelResponse(parts=[]),
-            RequestUsage(input_tokens=800, cache_read_tokens=0, output_tokens=0),
-        )
-        session = self._make_session(
-            [empty, resp_usage("重发成功", input_tokens=600, cache_read_tokens=0)]
-        )
-        first_request_free.arm("c1")
-        usage = await self._turn(session, "问题")
-        # 空响应不进入计费回调（它恰好也是被豁免的那条），只有重发请求结算一次
-        self.assertEqual([u.input_tokens for u in usage], [600])
-        self.assertGreater(usage[0].output_tokens, 0)
-
-    async def test_unbilled_turn_consumes_freebie(self):
-        """不计费轮（主动接话语义：无 on_usage）同样兑现名额"""
-        session = self._make_session(
-            [
-                resp_usage("主动接话", input_tokens=900, cache_read_tokens=0),
-                resp_usage("被动回答", input_tokens=400, cache_read_tokens=0),
-            ]
-        )
-        first_request_free.arm("c1")
-        async for _ in session.send_and_wait(
-            STATS_SESSION_INFO,
-            "",
-            bot_id="b1",
-            system_notification="你刚刚在旁观群聊，现在决定主动插话。",
-        ):
-            pass
-        self.assertFalse(first_request_free.is_armed("c1"), "名额应被不计费轮兑现")
-
-        usage = await self._turn(session, "被动问题")
-        self.assertEqual([u.input_tokens for u in usage], [400], "名额已消耗，恢复全额计费")
-
-    async def test_reset_arms_freebie_for_next_turn(self):
-        """会话重置：清空历史成功后登记名额，下一轮首请求免费"""
-        session = self._make_session(
-            [
-                resp_usage("重置前", input_tokens=500, cache_read_tokens=0),
-                resp_usage("重置后", input_tokens=700, cache_read_tokens=0),
-            ]
-        )
-        await self._turn(session, "问题1")
-        await session.reset()
-        self.assertTrue(first_request_free.is_armed("c1"))
-
-        self.assertEqual(await self._turn(session, "问题2"), [], "重置后首轮的请求被豁免，不结算")
 
 
 class FailOnUsageScriptedModel(UsageScriptedModel):
@@ -2478,33 +2343,87 @@ class PairedUsageScriptedModel(UsageScriptedModel):
             yield response
 
 
+class TruncatingUsageScriptedModel(UsageScriptedModel):
+    """首个流式请求的响应带 `finish_reason="length"`：模拟输出被 max_output_tokens 截断
+
+    FunctionModel 的流式路径不携带脚本响应的 finish_reason（纯文本流恒为 None），
+    续写分支（`ChatSession.send_and_wait` 以 finish_reason 判定）只能这样触发。
+    """
+
+    @asynccontextmanager
+    async def request_stream(self, *args, **kwargs):
+        async with super().request_stream(*args, **kwargs) as response:
+            if self._stream_index == 1:  # 父类已推进计数：首个请求进入时恰为 1
+                response.finish_reason = "length"
+            yield response
+
+
 class RequestBillingTest(unittest.IsolatedAsyncioTestCase):
-    """按请求结算：每个模型请求完成即回调一次（真实 Agent + 与 manager 相同的挂载顺序）"""
+    """按请求结算：每个模型请求完成即回调一次，只收本轮新增（真实 Agent + 与 manager 相同的挂载顺序）
+
+    脚本 usage 须物理自洽：`input_tokens` 是该请求实际发送的整段上下文，下一请求
+    等于上一请求的 input + output + 新增内容。输出不作精确断言：FunctionModel 在
+    注入的 usage 上再加流式文本的估算 token（`resp_usage` 给 10，实测 11），涉及
+    输出的预期一律用 `billed[i].output_tokens` 的实测值推。
+    """
+
+    BASELINE = BILLING_SCHEMA_TOKENS + 900 + 50
+    """预置历史的锚点大小（锚点响应 input 26140、output 50）"""
 
     def setUp(self):
-        first_request_free.clear()
-        self.addCleanup(first_request_free.clear)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.store = SessionStore(Path(self.tmp.name) / "sessions")
 
-    @staticmethod
-    def _in_out(billed: list[RunUsage]) -> list[tuple[int, int]]:
-        """各次结算的（输入，缓存命中）；输出含 FunctionModel 合成的 usage 锚点，另行断言 >0"""
-        return [(u.input_tokens, u.cache_read_tokens) for u in billed]
+    async def _seed_history(self, model: UsageScriptedModel, conv_id: str = "c1") -> None:
+        """落一段以带 usage 的响应结尾的历史：锚点 input+output 即当前上下文大小"""
+        await self.store.append(
+            conv_id,
+            [
+                ModelRequest(parts=[UserPromptPart(content="之前的问题")]),
+                ModelResponse(
+                    parts=[TextPart(content="之前的回答")],
+                    usage=RequestUsage(input_tokens=BILLING_SCHEMA_TOKENS + 900, output_tokens=50),
+                    model_name=model.model_name,
+                ),
+            ],
+        )
+
+    async def test_cache_state_does_not_affect_settlement(self):
+        """历史无论缓存是否命中都不计费：同一请求冷缓存（全未命中）与热缓存结算完全一致
+
+        旧口径按缓存未命中计费，冷缓存会把 schema + 历史两万多 token 全算给用户。
+        """
+        base = self.BASELINE
+        for conv_id, cache_read in (("cold", 0), ("warm", base)):
+            session, model = make_settlement_session(
+                [resp_usage("回答", input_tokens=base + 70, cache_read_tokens=cache_read)],
+                self.store,
+                conv_id,
+            )
+            await self._seed_history(model, conv_id)
+
+            billed = await run_billed_turn(
+                session, "问题", SessionInfo(session_id=conv_id, nickname="测试者", user_id="u1")
+            )
+
+            self.assertEqual(len(billed), 1, conv_id)
+            self.assertEqual(billed[0].input_tokens, 70, conv_id)
+            self.assertGreaterEqual(billed[0].output_tokens, 10)
 
     async def test_each_request_settled_once(self):
-        """工具调用 + 最终文本 = 两次模型请求：各结算一次，usage 不跨请求合并"""
-        session, _ = make_settlement_session(
+        """工具调用 + 最终文本 = 两次请求：首请求锚定法只收用户消息，第二次差分只收工具返回"""
+        base = self.BASELINE
+        r1_in = base + 70
+        r2_in = r1_in + 60 + 128  # 上一响应 output（≈8）+ 工具返回 128，余量 60
+        session, model = make_settlement_session(
             [
-                (
-                    resp_tool("t", {"i": 1}, "n1"),
-                    RequestUsage(input_tokens=500, cache_read_tokens=100, output_tokens=7),
-                ),
-                resp_usage("最终回答", input_tokens=300, cache_read_tokens=0),
+                (resp_tool("t", {"i": 1}, "n1"), RequestUsage(input_tokens=r1_in, output_tokens=7)),
+                resp_usage("最终回答", input_tokens=r2_in, cache_read_tokens=base),
             ],
             self.store,
         )
+        await self._seed_history(model)
         billed: list[RunUsage] = []
         out: list[str] = []
         async for content in session.send_and_wait(
@@ -2513,59 +2432,105 @@ class RequestBillingTest(unittest.IsolatedAsyncioTestCase):
             out.append(content)
 
         self.assertEqual(out, ["最终回答"])
-        self.assertEqual(self._in_out(billed), [(500, 100), (300, 0)])
-        self.assertTrue(all(u.output_tokens > 0 for u in billed))
+        self.assertEqual(len(billed), 2)
+        self.assertEqual(billed[0].input_tokens, 70, "首请求锚定法：只收用户消息")
+        self.assertLess(billed[0].output_tokens, 60)
+        self.assertEqual(
+            billed[1].input_tokens,
+            r2_in - r1_in - billed[0].output_tokens,
+            "第二次差分：只收新增的工具返回",
+        )
+        self.assertGreater(billed[1].input_tokens, 100)
 
-    async def test_waived_request_not_billed_but_later_requests_are(self):
-        """名额兑现的那次请求不结算，同一轮里其后的请求照常结算
-
-        固定 capability 的逆序挂载：若框架改为正序执行，结算钩子会在豁免之后
-        看到「名额已兑现」，把被豁免的请求也结算掉。
-        """
+    async def test_second_turn_anchors_on_previous_response(self):
+        """跨轮：上一轮响应落库后成为锚点，新一轮只收新消息（schema 与历史抵消）"""
+        first_in = BILLING_SCHEMA_TOKENS + 60
+        t2_in = first_in + 11 + 40
         session, _ = make_settlement_session(
             [
-                (
-                    resp_tool("t", {"i": 1}, "n1"),
-                    RequestUsage(input_tokens=500, cache_read_tokens=0, output_tokens=7),
-                ),
-                resp_usage("最终回答", input_tokens=300, cache_read_tokens=0),
+                resp_usage("第一轮回答", input_tokens=first_in, cache_read_tokens=0),
+                resp_usage("第二轮回答", input_tokens=t2_in, cache_read_tokens=first_in),
             ],
             self.store,
         )
-        first_request_free.arm("c1")
+
+        first = await run_billed_turn(session, "问题1")
+        second = await run_billed_turn(session, "问题2")
+
+        self.assertEqual(len(first), 1)
+        self.assertTrue(
+            0 < first[0].input_tokens < 1000, "新会话首条无锚点：只估用户消息，schema 不计"
+        )
+        self.assertEqual(len(second), 1)
+        self.assertEqual(
+            second[0].input_tokens,
+            t2_in - first_in - first[0].output_tokens,
+            "锚点 = 上一轮响应的 input + output",
+        )
+        self.assertGreater(second[0].input_tokens, 0)
+
+    async def test_truncated_continuation_bills_only_continue_prompt(self):
+        """截断续写是新 run：其首个请求锚定在被截断的响应上，只收续写提示本身"""
+        first_in = BILLING_SCHEMA_TOKENS + 60
+        r2_in = first_in + 11 + 25
+        model = TruncatingUsageScriptedModel(
+            [
+                (resp_truncated("半截"), RequestUsage(input_tokens=first_in, output_tokens=10)),
+                resp_usage("续写", input_tokens=r2_in, cache_read_tokens=0),
+            ]
+        )
+        session, _ = make_settlement_session([], self.store, model=model)
 
         billed = await run_billed_turn(session, "问题")
 
-        self.assertFalse(first_request_free.is_armed("c1"), "名额应已兑现")
-        self.assertEqual(self._in_out(billed), [(300, 0)])
+        self.assertEqual(len(billed), 2, "截断后续写一次")
+        self.assertTrue(0 < billed[0].input_tokens < 1000)
+        self.assertEqual(
+            billed[1].input_tokens,
+            r2_in - first_in - billed[0].output_tokens,
+            "续写请求只收续写提示",
+        )
+        self.assertGreater(billed[1].input_tokens, 0)
 
     async def test_empty_response_is_not_billed(self):
-        """空响应没有产出、不结算；框架重发后的有效请求照常结算"""
+        """空响应没有产出、不结算；框架在 run 内重发，重发请求按差分只收新增的重发提示"""
         empty = (
             ModelResponse(parts=[]),
-            RequestUsage(input_tokens=800, cache_read_tokens=0, output_tokens=0),
+            RequestUsage(input_tokens=self.BASELINE + 70, cache_read_tokens=0, output_tokens=0),
         )
-        session, _ = make_settlement_session(
-            [empty, resp_usage("重发成功", input_tokens=600, cache_read_tokens=0)], self.store
+        # 重发请求的上下文 = 原上下文 + 空响应(0 output) + 重发提示(20 token)
+        session, model = make_settlement_session(
+            [
+                empty,
+                resp_usage(
+                    "重发成功",
+                    input_tokens=self.BASELINE + 70 + 20,
+                    cache_read_tokens=self.BASELINE,
+                ),
+            ],
+            self.store,
         )
+        await self._seed_history(model)
 
         billed = await run_billed_turn(session, "问题")
 
-        self.assertEqual(self._in_out(billed), [(600, 0)])
+        self.assertEqual([u.input_tokens for u in billed], [20])
 
     async def test_model_error_mid_run_keeps_completed_settlements(self):
         """第2次请求网络错误：已完成的第1次请求已结算、不回滚；失败的那次不结算"""
+        base = self.BASELINE
         model = FailOnUsageScriptedModel(
             [
                 (
                     resp_tool("t", {"i": 1}, "n1"),
-                    RequestUsage(input_tokens=500, cache_read_tokens=0, output_tokens=7),
+                    RequestUsage(input_tokens=base + 70, output_tokens=7),
                 ),
-                resp_usage("不会到达", input_tokens=300, cache_read_tokens=0),
+                resp_usage("不会到达", input_tokens=base + 300, cache_read_tokens=0),
             ],
             fail_on=2,
         )
         session, _ = make_settlement_session([], self.store, model=model)
+        await self._seed_history(model)
         billed: list[RunUsage] = []
 
         with self.assertRaises(RuntimeError):
@@ -2574,24 +2539,26 @@ class RequestBillingTest(unittest.IsolatedAsyncioTestCase):
             ):
                 pass
 
-        self.assertEqual(self._in_out(billed), [(500, 0)])
+        self.assertEqual([u.input_tokens for u in billed], [70])
 
     async def test_interrupt_skips_inflight_request(self):
         """手动中断：在途的最终请求未完成、不结算；此前已完成的工具调用请求照常结算"""
+        base = self.BASELINE
         stalled = asyncio.Event()
         model = StallUsageScriptedModel(
             [
                 (
                     resp_tool("t", {"i": 1}, "n1"),
-                    RequestUsage(input_tokens=500, cache_read_tokens=0, output_tokens=7),
+                    RequestUsage(input_tokens=base + 70, output_tokens=7),
                 ),
-                resp_usage("被中断的回答", input_tokens=300, cache_read_tokens=0),
+                resp_usage("被中断的回答", input_tokens=base + 300, cache_read_tokens=0),
             ],
             stall_on=2,
             stalled=stalled,
             released=asyncio.Event(),
         )
         session, _ = make_settlement_session([], self.store, model=model)
+        await self._seed_history(model)
         billed: list[RunUsage] = []
 
         async def turn() -> None:
@@ -2608,7 +2575,7 @@ class RequestBillingTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RunCancelled):
             await task
 
-        self.assertEqual(self._in_out(billed), [(500, 0)])
+        self.assertEqual([u.input_tokens for u in billed], [70])
 
     async def test_unbilled_run_settles_nothing(self):
         """不计费的轮次（主动接话语义：不传 on_usage）不触发结算，运行不受影响"""
@@ -2625,10 +2592,28 @@ class RequestBillingTest(unittest.IsolatedAsyncioTestCase):
             out.append(content)
         self.assertEqual(out, ["主动接话"])
 
-    async def test_in_run_summary_usage_settled_as_one_lump(self):
-        """run 内应急压缩的摘要请求只并入运行总usage：run 结束时合并成一笔结算，不漏收
+    async def test_reset_then_first_message_is_estimated_not_waived(self):
+        """重置清空历史：下一条请求无锚点、按估算只收用户消息（首请求免费机制已移除）"""
+        session, _ = make_settlement_session(
+            [
+                resp_usage("重置前", input_tokens=BILLING_SCHEMA_TOKENS + 60, cache_read_tokens=0),
+                resp_usage("重置后", input_tokens=BILLING_SCHEMA_TOKENS + 60, cache_read_tokens=0),
+            ],
+            self.store,
+        )
+        await run_billed_turn(session, "问题1")
+        await session.reset()
 
-        压缩同时登记了首请求免费名额：其后的主模型请求被豁免，摘要用量不受影响。
+        billed = await run_billed_turn(session, "问题2")
+
+        self.assertEqual(len(billed), 1, "重置后的首条请求照常结算")
+        self.assertTrue(0 < billed[0].input_tokens < 1000, "无锚点只估用户消息，schema 不计")
+
+    async def test_in_run_summary_usage_is_not_billed(self):
+        """run 内应急压缩的摘要请求：输入全是历史、输出是摘要，整笔不计费
+
+        压缩后的首个主模型请求无锚点（保留尾部来自不带 usage 的历史），按估算只收
+        用户消息；摘要请求的 400/5 不得出现在任何一笔结算里。
         """
         params = CompactionParams(
             trigger_fraction=0.5,
@@ -2655,12 +2640,10 @@ class RequestBillingTest(unittest.IsolatedAsyncioTestCase):
 
         billed = await run_billed_turn(session, "问题")
 
-        self.assertFalse(first_request_free.is_armed("c1"), "名额应由压缩后的首个请求兑现")
-        self.assertEqual(
-            [(u.input_tokens, u.output_tokens) for u in billed],
-            [(400, 5)],
-            "主模型请求被豁免；摘要用量合并成一笔结算",
-        )
+        self.assertEqual(len(billed), 1, "只有主模型请求进入结算，摘要请求不再合并成一笔")
+        self.assertNotEqual((billed[0].input_tokens, billed[0].output_tokens), (400, 5))
+        self.assertLess(billed[0].input_tokens, 300, "压缩摘要与历史不计费，只收用户新增")
+        self.assertGreater(billed[0].output_tokens, 0)
 
 
 # ===== 主动回复防重判（2026-10-27 双回复竞态修复） =====

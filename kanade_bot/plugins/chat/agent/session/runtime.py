@@ -33,7 +33,6 @@ from kanade_bot.utils.session import SessionInfo
 
 from ...config import cfg
 from ..deps import ChatDeps
-from ..first_request_free import first_request_free
 from ..history import (
     build_summary,
     build_summary_mark,
@@ -248,8 +247,6 @@ class ChatSession:
                     if budget_result is not None:
                         history, info = budget_result
                         logger.info(f"会话{session_id}请求前消息列表预算压缩完成：{info}")
-                        # 压缩改写了历史：本轮首个模型请求免费
-                        first_request_free.arm(session_id)
 
             try:
                 for attempt in range(1 + EMPTY_RESPONSE_MAX_RETRIES):
@@ -376,8 +373,6 @@ class ChatSession:
                         output_upper_tokens=mgr.output_upper_tokens,
                     ):
                         logger.info(f"会话{session_id}轮末压缩完成：{info}")
-                        # 压缩改写了历史：下一轮首个模型请求免费
-                        first_request_free.arm(session_id)
                 except Exception as e:
                     logger.warning(f"会话{session_id}轮末压缩失败（不影响会话状态）：{e}")
                 # 清空消息缓冲区
@@ -447,9 +442,6 @@ class ChatSession:
                 await mgr.store.clear(self.session_id)
             except Exception as e:
                 logger.warning(f"清空会话{self.session_id}历史时发生错误: {e}")
-            else:
-                # 历史已清空：重建上下文的首次模型请求免费
-                first_request_free.arm(self.session_id)
 
             if mgr.sandbox_manager is not None:
                 await mgr.sandbox_manager.close(self.session_id)
@@ -512,8 +504,6 @@ class ChatSession:
             mark = build_summary_mark(mgr.compaction_params, compacted)
             mark.up_to_seq = total - 1
             await mgr.store.add_compaction_mark(self.session_id, mark)
-            # 手动压缩同样适用：下一次模型请求免费
-            first_request_free.arm(self.session_id)
             est = estimate_context_tokens(messages)
             logger.info(f"会话{self.session_id}手动压缩完成：{before}条 → {len(compacted)}条")
             return {

@@ -1,7 +1,7 @@
 """OneBot v11 点名判定与聊天消息还原（kanade_bot/plugins/chat/to_me.py）
 
 被测模块无相对导入（仅 nonebot），按文件独立加载，避开 `kanade_bot.plugins.chat` 包
-`__init__` 连带启动 nonebot 插件运行时（做法同 test_first_request_free.py）。
+`__init__` 连带启动 nonebot 插件运行时（做法同 test_request_billing.py）。
 
 chat 插件的点名规则不看框架的 `event.to_me`，测试用三条互相独立的规则给出预期：
 

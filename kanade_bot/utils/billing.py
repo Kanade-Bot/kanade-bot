@@ -17,7 +17,7 @@ PEAK_TIME_RANGES: tuple[tuple[time, time], ...] = ((time(9), time(12)), (time(14
 """高峰时段（左闭右开）：9:00-12:00、14:00-18:00（北京时间）"""
 
 type UsageCallback = Callable[[RunUsage], None]
-"""模型请求用量回调：传入单个模型请求的usage，供按Token计费的调用方按请求结算"""
+"""模型请求的可计费用量回调：传入单个模型请求本轮新增的 usage（`input_tokens` 不含历史，\n由 `RequestBillingCapability` 算出），供按Token计费的调用方按请求结算"""
 
 
 def has_billable_usage(usage: RunUsage) -> bool:
@@ -69,16 +69,20 @@ def is_peak_hours(at: datetime | None = None) -> bool:
 
 
 class TokenBillingConfig(AttrDocModel):
-    """按Token计费配置（单位：水晶/千token）"""
+    """按Token计费配置（单位：水晶/千token）
+
+    输入侧只计本轮新增（用户消息与工具返回）；历史消息、系统提示词、工具 schema
+    无论缓存是否命中都不计费。
+    """
 
     peak_input_per_1k: float = 12
-    """高峰时段 缓存未命中输入"""
+    """高峰时段 输入（本轮新增）"""
 
     peak_output_per_1k: float = 48
     """高峰时段 输出"""
 
     off_peak_input_per_1k: float = 6
-    """空闲时段 缓存未命中输入"""
+    """空闲时段 输入（本轮新增）"""
 
     off_peak_output_per_1k: float = 24
     """空闲时段 输出"""
@@ -95,7 +99,9 @@ def compute_token_cost(
 ) -> int:
     """按单次模型请求的usage计算水晶消耗，向上取整
 
-    输入按缓存未命中部分计费，缓存命中不收费；输出为全部输出token（含reasoning）。
+    传入的应是可计费用量（`input_tokens` 已是本轮新增输入，见 `UsageCallback`）；
+    `cache_read_tokens` 仍被扣除，直接传提供方原始 usage 时缓存命中部分也不会计费。
+    输出为全部输出token（含reasoning）。
 
     :param usage: 单次模型请求的usage
     :param config: 费率配置
