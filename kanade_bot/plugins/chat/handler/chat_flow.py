@@ -21,7 +21,7 @@ from kanade_bot.utils.parse import (
     build_sender_info,
     guess_format,
     parse_message_for_ai,
-    parse_onebot_message_for_ai,
+    parse_reply_for_ai,
 )
 from kanade_bot.utils.session import extract_session_info
 
@@ -91,10 +91,10 @@ async def send_message_in_chunks(
     onebot = bot if isinstance(bot, OneBot) else None
     prompt, attachments = await parse_message_for_ai(event, onebot)
 
-    # 处理引用（回复）消息
+    # 处理引用（回复）消息；引用的是合并转发时不预取其中的图片，见 parse_reply_for_ai
     reply_text: str | None = None
     if isinstance(event, OneBotMessageEvent) and (reply := event.reply):
-        reply_text, reply_attachments = await parse_onebot_message_for_ai(reply, onebot)
+        reply_text, reply_attachments = await parse_reply_for_ai(reply, onebot)
         attachments.extend(reply_attachments)
 
     # 进行RAG查询，获取相关文档

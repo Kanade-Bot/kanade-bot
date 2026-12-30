@@ -9,6 +9,7 @@ from nonebot.adapters import Event
 from nonebot.adapters.console import MessageEvent as ConsoleMessageEvent
 from nonebot.adapters.onebot.v11 import ActionFailed, GroupMessageEvent
 from nonebot.adapters.onebot.v11 import Bot as OneBot
+from nonebot.adapters.onebot.v11 import Message as OneBotMessage
 from nonebot.adapters.onebot.v11 import MessageEvent as OneBotMessageEvent
 from nonebot.adapters.onebot.v11 import MessageSegment as OneBotMessageSegment
 from nonebot.adapters.onebot.v11.event import Reply
@@ -141,6 +142,11 @@ def guess_format(text: str) -> TextFormat:
     return "plaintext"
 
 
+def is_forward_message(message: OneBotMessage) -> bool:
+    """消息是否只含一个合并转发段（会被整体展开为 `<forward>` 文本的那类消息）"""
+    return len(message) == 1 and message[0].type == "forward"
+
+
 async def get_forward_message_events(
     bot: OneBot, fwd_segment: OneBotMessageSegment
 ) -> tuple[str, list[OneBotMessageEvent]]:
@@ -225,7 +231,7 @@ async def parse_onebot_message_for_ai(
     attachments: list[ImageInput] = []
 
     # 如果消息只有一个segment且是转发消息，直接解析转发消息中的内容
-    if len(message) == 1 and message[0].type == "forward" and bot:
+    if is_forward_message(message) and bot:
         return await format_forward_message_for_ai(bot, message[0], fetch_images=fetch_images)
 
     if isinstance(event_or_reply, OneBotMessageEvent) and (reply := event_or_reply.reply):
@@ -290,6 +296,19 @@ async def parse_onebot_message_for_ai(
                 text_parts.append(rich_text)
 
     return "\n".join(text_parts), attachments
+
+
+async def parse_reply_for_ai(
+    reply: Reply, bot: OneBot | None = None
+) -> tuple[str, list[ImageInput]]:
+    """解析被引用消息，返回AI可读的文本和附件列表
+
+    引用的是合并转发时不预取其中的图片：只保留 `[图片：文件名]` 占位，由模型按需用
+    `view_image` 查看（与 `get_forward_message` 工具同一口径）。这样转发里的图片不会提前
+    写入沙箱工作区，也不会作为图片内容进入消息上下文；普通引用消息的图片照常拉取。
+    """
+    fetch_images = not is_forward_message(reply.message)
+    return await parse_onebot_message_for_ai(reply, bot, fetch_images=fetch_images)
 
 
 async def parse_message_for_ai(

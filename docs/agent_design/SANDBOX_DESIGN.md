@@ -59,7 +59,7 @@ sandlock 受限子进程的统一授权：
 | `PATH` | `{工作区}/.venv/bin` | **不含** /usr/bin、/bin 与宿主程序目录——不提供系统 python3，`python3` 只能解析到 venv 解释器（Ubuntu merged-usr 下排除系统 python3 须同时去掉两者）；宿主程序目录与系统目录同一时机引入（§6、§9） |
 | `HOME`/`XDG_*` | `{工作区}/.home` | `--clean-env` 后需要可写 HOME，否则 fontconfig 缓存无落点；会话同时 `export HOME` 同值对齐（0.1.0 起无 profile 会话为 root，不导出则 `~` 展开为不存在的 `/root`） |
 
-用户图片在发送前写入工作区 `images/`（同图重发复用，冲突加 uuid 前缀），提示词附相对路径说明，工具即可直接访问。
+用户图片在发送前写入工作区 `images/`（同图重发复用，冲突加 uuid 前缀），提示词附相对路径说明，工具即可直接访问。引用的合并转发内的图片不在此列：只留占位，由 `view_image` 按需拉取（见 `AGENT_DESIGN.md` §3.1）。
 
 ## 5. Landlock ABI 降级
 

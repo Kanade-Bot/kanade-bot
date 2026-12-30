@@ -89,6 +89,11 @@ Agent 框架采用 **Pydantic AI**（`pydantic-ai-slim[mcp,openai]` + `pydantic-
   `event.reply` 单独渲染。`send_message_in_chunks` 用它替换 `event.message`，不看适配器
   把消息改成了什么样，前提是进入 `chat` 前没有其他插件改写 `event.message`（当前装的
   插件都不改）。其他插件看到的仍是上游处理后的消息与 `event.to_me`，不受影响。
+- **引用合并转发不预取图片**：被引用的消息只含一个 forward 段时，`parse_reply_for_ai`
+  只展开文本，子消息里的图片保留 `[图片：文件名]` 占位——不写入沙箱工作区 `images/`、
+  不作为图片内容进入本轮请求，由模型按需用 `view_image` 按文件名查看。与
+  `get_forward_message` 工具同一口径：转发里的图片数量不可控，全部预取会让它们一律
+  进入本轮请求与工作区。普通引用消息的图片照常预取。
 - **昵称判定与引用时自动带上的 @**：QQ 客户端引用别人时会在 reply 段后自动加一个
   @被引用者。它不算消息内容，昵称判定跳过它再看后面的文本（与适配器一致），否则
   「引用别人再喊昵称」触发不了；但消息里这个 @ 保留。
