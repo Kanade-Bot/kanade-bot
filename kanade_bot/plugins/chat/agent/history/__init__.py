@@ -40,6 +40,7 @@ from .compaction import (
     extract_summary,
     persist_run,
     summary_model_settings,
+    summary_request_budget,
 )
 from .conv_db import ConvDBRegistry
 from .gate_store import GateHistorySnapshot, GateStore
@@ -87,4 +88,5 @@ __all__ = [
     "prune_dominated_marks",
     "rehydrate_messages",
     "summary_model_settings",
+    "summary_request_budget",
 ]

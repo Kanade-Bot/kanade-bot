@@ -205,8 +205,11 @@ finally 轮末压缩 + 落库（`persist_run`）。逐步细节见 `AGENT_DESIGN
   一起提下限，不要接受 `uv run` 留下的整份漂移 lock。harness 的压缩行为随小版本变
   （0.78 起摘要分块、并直接读取摘要设置的 `max_tokens`；0.81 起策略不再自带
   触发，`max_fraction` 等传入即 `TypeError`，`compact_now` 改经
-  `Agent.compact_history` 执行），升级后跑 `tests/chat` 与沙箱端到端，再上线
-  观察一次真实摘要
+  `Agent.compact_history` 执行；1.1 起摘要设置的 `model_settings` 只被当普通
+  字典合并进嵌套摘要 Agent、可调用形态不再求值，逐请求预算须经
+  `summarization_capabilities` 挂载 → `COMPACTION_DESIGN.md` §5），升级后跑
+  `tests/chat`（`test_pai_agent.py` 须单独跑，全目录时它不执行）与沙箱端到端，
+  再上线观察一次真实摘要
 
 ## 提交与部署
 

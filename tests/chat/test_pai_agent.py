@@ -258,7 +258,8 @@ class RequestBudgetTest(unittest.IsolatedAsyncioTestCase):
         )
 
         # 窗口 30k 扣掉 25k 输出预留后输入预算只有约 5k tokens，这段转录会分成 2 块
-        # 摘要（harness 0.79 起即如此）。块数不是本用例的重点：逐次断言继承到的设置
+        # 摘要（harness 0.79 起即如此）。块数不是本用例的重点：逐次断言摘要请求实际
+        # 发出的 max_tokens（摘要 Agent 上挂的逐请求预算把它收缩到可用输出以内）
         self.assertGreaterEqual(len(received), 1)
         for max_tokens in received:
             self.assertGreaterEqual(max_tokens, compaction_mod.MIN_OUTPUT_TOKENS)
@@ -266,20 +267,20 @@ class RequestBudgetTest(unittest.IsolatedAsyncioTestCase):
 
 
 class SummaryModelSettingsCompatTest(unittest.IsolatedAsyncioTestCase):
-    """摘要请求设置须同时满足 pydantic-ai（可调用、逐请求解析）与 harness 的静态读取
+    """摘要请求设置：静态 `max_tokens` 供 harness 计算分块预算，逐请求预算经 capability 挂载
 
     harness ≥0.78 用摘要设置的 `max_tokens` 计算分块摘要的输入预算（直接
-    `.get()`）。窗口已固化时该设置是可调用对象，纯函数在这一步抛
-    `AttributeError`，每次摘要必炸（2026-12-04 排查换提供方事故时发现）。
-    测试模型必须带已知窗口才会走到这条路径。
+    `.get()`），所以窗口已固化时设置里必须有这个键；≥1.1 又把该设置当普通
+    字典合并进嵌套摘要 Agent，可调用形态不再被求值——逐请求收缩 `max_tokens`、
+    输入放不下时拒绝请求，都由 `summarization_capabilities` 上的
+    `RequestBudgetCapability` 承担（2026-12-30 升级 harness 1.1.0 时发现）。
     """
 
-    def test_settings_are_callable_mapping_with_reserve(self):
+    def test_settings_reserve_and_request_budget(self):
         params = CompactionParams(context_window=200_000)
 
         bounded = compaction_mod.summary_model_settings(params, {"max_tokens": 393_216}, 393_216)
         assert bounded is not None
-        self.assertTrue(callable(bounded))
         self.assertEqual(bounded.get("max_tokens"), 393_216)
 
         unbounded = compaction_mod.summary_model_settings(params, {"extra_body": {"x": 1}}, None)
@@ -290,6 +291,50 @@ class SummaryModelSettingsCompatTest(unittest.IsolatedAsyncioTestCase):
             + compaction_mod.SUMMARY_OUTPUT_RESERVE_TOKENS,
             "未配置输出上限时预留须盖过请求时的安全余量，否则满块输入会被解析器拒绝",
         )
+
+        # 两种形态都挂逐请求预算，窗口与输出上限原样交给 capability
+        for settings, upper in ((bounded, 393_216), (unbounded, None)):
+            strategy = compaction_mod.build_summary(
+                params, model_settings=settings, output_upper_tokens=upper
+            )
+            (budget,) = strategy.summarization_capabilities
+            self.assertIsInstance(budget, compaction_mod.RequestBudgetCapability)
+            self.assertEqual(budget.context_window, 200_000)
+            self.assertEqual(budget.output_upper_tokens, upper)
+
+    def test_no_budget_without_window_or_settings(self):
+        """窗口未固化、且主模型设置与输出上限都缺省：无从计算预算，不写预留也不挂载"""
+        unknown_window = CompactionParams(context_window=None)
+        self.assertIsNone(compaction_mod.summary_model_settings(unknown_window, None, 25_000))
+        self.assertIsNone(compaction_mod.summary_request_budget(unknown_window, None, 25_000))
+        self.assertEqual(
+            compaction_mod.build_summary(unknown_window).summarization_capabilities, ()
+        )
+
+        known_window = CompactionParams(context_window=200_000)
+        self.assertIsNone(compaction_mod.summary_model_settings(known_window, None, None))
+        self.assertIsNone(compaction_mod.summary_request_budget(known_window, None, None))
+
+    async def test_oversize_summary_request_is_rejected_before_model_call(self):
+        """摘要输入放不下窗口：请求前抛 `ContextBudgetError`，不发必败的请求"""
+        calls: list[int | None] = []
+
+        def answer(_messages, info):
+            calls.append(info.model_settings.get("max_tokens") if info.model_settings else None)
+            return resp_text("summary")
+
+        model = FunctionModel(answer, profile=ModelProfile(context_window=200))
+        with self.assertRaises(compaction_mod.ContextBudgetError):
+            await compact_now(
+                compaction_mod.build_summary(
+                    CompactionParams(context_window=200, summary_keep_messages=1),
+                    model_settings={},
+                    output_upper_tokens=None,
+                ),
+                make_history(3),
+                model=model,
+            )
+        self.assertEqual(calls, [])
 
     async def test_oversize_history_summarized_in_chunks(self):
         """超长历史（全量复活后压不回去的事故形态）分多块摘要，每块都留足输出"""

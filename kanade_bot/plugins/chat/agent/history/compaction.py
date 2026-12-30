@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 
 from nonebot import logger
 from pydantic_ai import (
@@ -42,11 +42,9 @@ from kanade_bot.utils.session import SessionInfo
 from ...config import CompactionConfig
 from .blobs import blob_marker_messages
 from .budget import (
-    MIN_OUTPUT_TOKENS,
-    ContextBudgetError,
+    RequestBudgetCapability,
     context_safety_margin,
     estimate_message_list_bytes,
-    estimate_request_tokens,
 )
 
 if TYPE_CHECKING:
@@ -216,62 +214,70 @@ SUMMARY_OUTPUT_RESERVE_TOKENS = 16_384
 
 pydantic-ai-harness ≥ 0.78 按请求的 `max_tokens` 设置切分摘要输入
 （`_summary_input_budget`：窗口 − `max_tokens` − 指令），这里只是它切分时
-假定的预留值；真正发出的 `max_tokens` 仍由请求时的解析结果决定。
+假定的预留值；真正发出的 `max_tokens` 由挂在摘要 Agent 上的
+`RequestBudgetCapability`（`summary_request_budget`）逐请求收缩。
 """
 
 
-class _ResolvableModelSettings(dict[str, Any]):
-    """既是静态 `ModelSettings`、又可按请求解析的摘要请求设置
+def _summary_budget_window(
+    params: CompactionConfig,
+    base: ModelSettings | None,
+    output_upper_tokens: int | None,
+) -> int | None:
+    """摘要请求预算所用的上下文窗口
 
-    pydantic-ai 的 `Agent(model_settings=...)` 接受可调用对象，逐请求返回最终
-    设置；pydantic-ai-harness ≥ 0.78 另把同一字段当普通设置读取 `max_tokens`
-    （`_summary_input_budget`，直接 `.get()`）。纯函数在后一种用法上抛
-    `AttributeError`——窗口已固化时每次摘要必炸——故用 dict 子类同时满足两者：
-    字典内容是「预留口径」的静态设置，调用结果才是真正发出的设置。
+    窗口已固化、且主模型设置与输出上限至少已知其一才算得出预算；否则返回
+    `None`，调用方既不写输出预留也不挂逐请求预算。
     """
-
-    def __init__(
-        self,
-        static: ModelSettings,
-        resolve: Callable[[RunContext[Any]], ModelSettings],
-    ) -> None:
-        super().__init__(static)
-        self._resolve = resolve
-
-    def __call__(self, ctx: RunContext[Any]) -> ModelSettings:
-        return self._resolve(ctx)
+    window = params.context_window
+    if window is None or (base is None and output_upper_tokens is None):
+        return None
+    return window
 
 
 def summary_model_settings(
     params: CompactionConfig,
     base: ModelSettings | None,
     output_upper_tokens: int | None,
-) -> ModelSettings | Callable[[RunContext[Any]], ModelSettings] | None:
-    """为摘要请求继承主模型设置，并为摘要输出保留上下文空间。"""
+) -> ModelSettings | None:
+    """摘要档的静态设置：继承主模型设置，并写明分块摘要切分输入时假定的输出预留
+
+    必须是普通字典而非可调用对象：harness ≥ 1.1 把它当普通设置合并进嵌套
+    摘要 Agent（`_scope_summary_settings`），可调用形态不再被求值；逐请求收缩
+    `max_tokens` 与预算校验由 `summary_request_budget` 挂载的 capability 负责。
+    """
     settings = ModelSettings(base or {})
-    window = params.context_window
-    if window is None or (base is None and output_upper_tokens is None):
+    if (window := _summary_budget_window(params, base, output_upper_tokens)) is None:
         return settings or None
 
-    # 分块摘要切分输入时假定的输出预留。未配置输出上限时不能缺省：harness 的
-    # 兜底预留（8,192）低于请求时的安全余量，满块输入会被下面的解析器拒绝
+    # 未配置输出上限时不能缺省：harness 的兜底预留（8,192）低于请求时的安全
+    # 余量，满块输入会被逐请求预算 capability 拒绝
     settings["max_tokens"] = output_upper_tokens or (
         context_safety_margin(window) + SUMMARY_OUTPUT_RESERVE_TOKENS
     )
+    return settings
 
-    def resolve(ctx: RunContext[Any]) -> ModelSettings:
-        resolved = ModelSettings(settings)
-        estimated = estimate_request_tokens(list(ctx.messages))
-        available = window - estimated - context_safety_margin(window)
-        if available < MIN_OUTPUT_TOKENS:
-            raise ContextBudgetError(
-                f"摘要上下文预算不足：估算输入 {estimated} tokens，窗口 {window}，"
-                f"无法保留至少 {MIN_OUTPUT_TOKENS} tokens 输出"
-            )
-        resolved["max_tokens"] = min(output_upper_tokens or available, available)
-        return resolved
 
-    return _ResolvableModelSettings(settings, resolve)
+def summary_request_budget(
+    params: CompactionConfig,
+    base: ModelSettings | None,
+    output_upper_tokens: int | None,
+) -> RequestBudgetCapability | None:
+    """摘要请求的逐请求预算：把 `max_tokens` 收缩到窗口内的可用输出，放不下时拒绝请求
+
+    与主模型请求共用 `RequestBudgetCapability`，经
+    `SummarizingCompaction.summarization_capabilities` 挂到嵌套摘要 Agent 上
+    （外层 agent 的 capability 不在摘要请求上运行）。启用条件与
+    `summary_model_settings` 写入 `max_tokens` 的条件一致：发出的
+    `max_tokens = min(预留, 窗口 − 估算输入 − 安全余量)`，可用输出低于
+    `MIN_OUTPUT_TOKENS` 时抛 `ContextBudgetError`，不发必败的请求。
+    """
+    if (window := _summary_budget_window(params, base, output_upper_tokens)) is None:
+        return None
+    return RequestBudgetCapability(
+        context_window=window,
+        output_upper_tokens=output_upper_tokens,
+    )
 
 
 def build_summary(
@@ -290,15 +296,14 @@ def build_summary(
     prompt_kwargs: dict[str, Any] = {}
     if (template := _summary_prompt_template(params)) is not None:
         prompt_kwargs = {"summary_prompt": template}
+    budget = summary_request_budget(params, model_settings, output_upper_tokens)
     return SummarizingCompaction(
         model=params.summary_model,
         keep_messages=params.summary_keep_messages,
         keep_user_messages=params.summary_keep_user_messages,
-        # 上游桩类型未声明 callable 形态，运行时经嵌套 Agent(model_settings=) 生效
-        model_settings=cast(
-            ModelSettings | None,
-            summary_model_settings(params, model_settings, output_upper_tokens),
-        ),
+        model_settings=summary_model_settings(params, model_settings, output_upper_tokens),
+        # harness ≥ 1.1 只把 model_settings 当普通字典合并，逐请求预算只能经此挂载
+        summarization_capabilities=() if budget is None else (budget,),
         **prompt_kwargs,
     )
 
