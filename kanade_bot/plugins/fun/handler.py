@@ -1,7 +1,7 @@
 from typing import cast
 
 from httpx import HTTPError
-from nonebot import get_driver, get_plugin_config, logger, require
+from nonebot import get_driver, logger, require
 from nonebot.adapters import Bot, Event, Message
 from nonebot.adapters.console import Bot as ConsoleBot
 from nonebot.adapters.console import MessageEvent as ConsoleMessageEvent
@@ -21,7 +21,7 @@ from kanade_bot.utils.common import get_platform_type
 from kanade_bot.utils.onebot11 import OneBotMessageSegmentMeme
 
 from .cache import group_message_cache, waifu_cache
-from .config import Config
+from .config import cfg
 from .duanzi import (
     add_duanzi,
     get_or_random_duanzi,
@@ -35,6 +35,7 @@ from .matcher import (
     add_a_duanzi,
     agree,
     ciallo,
+    divine_matcher,
     duel_matcher,
     list_duanzi,
     plus_one,
@@ -43,8 +44,10 @@ from .matcher import (
     refresh_waifu,
     remove_a_duanzi,
     shot,
+    tarot_matcher,
     today_waifu,
 )
+from .tarot import TarotResourceError, card_message, divine, draw_one, send_divine_onebot
 from .waifu import get_compressed_image, query_lolicon_waifus, random_loli_waifu
 
 require("crystal")
@@ -54,8 +57,6 @@ from kanade_bot.plugins.crystal import (
     finish_fail_consume,
     succeed_consume,
 )
-
-cfg = get_plugin_config(Config).fun
 
 
 @ciallo.handle()
@@ -380,3 +381,30 @@ async def _(bot: OneBot, event: GroupMessageEvent):
         await session.shot(event.user_id)
     else:
         await shot.finish("当前没有决斗进行中")
+
+
+@divine_matcher.handle()
+async def _(bot: Bot, event: Event):
+    try:
+        formation, cards = divine()
+    except TarotResourceError as e:
+        await divine_matcher.finish(str(e))
+
+    await divine_matcher.send(f"启用{formation.name}，正在洗牌中")
+    if isinstance(bot, OneBot):
+        await send_divine_onebot(divine_matcher, bot, event, cards)
+    else:
+        await divine_matcher.finish("\n".join(f"{card.title}：{card.text}" for card in cards))
+
+
+@tarot_matcher.handle()
+async def _(bot: Bot):
+    try:
+        card = draw_one()
+    except TarotResourceError as e:
+        await tarot_matcher.finish(str(e))
+
+    if isinstance(bot, OneBot):
+        await tarot_matcher.finish(await card_message("回应是", card))
+    else:
+        await tarot_matcher.finish(f"回应是{card.text}")

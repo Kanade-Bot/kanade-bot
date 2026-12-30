@@ -18,6 +18,8 @@ register_matcher(ciallo, "Ciallo")
 
 plus_one = on_message(priority=5, block=False)
 
+### 段子
+
 random_duanzi = on_command(
     "随机段子",
     aliases={"duanzi", "段子", "史", "发史", "随机史"},
@@ -51,6 +53,8 @@ remove_a_duanzi = on_command(
 )
 register_matcher(remove_a_duanzi, "删除段子")
 
+### waifu
+
 today_waifu = on_command(
     "今日老婆",
     aliases={"今天老婆", "today_waifu"},
@@ -74,6 +78,8 @@ random_waifu = on_command(
     block=True,
 )
 register_matcher(random_waifu, "随机图")
+
+### 决斗
 
 
 async def _get_at(event: GroupMessageEvent) -> int | None:
@@ -122,6 +128,22 @@ shot = on_command(
     "shot",
     aliases={"开枪"},
     rule=_is_duel_user,
+    priority=2,
+    block=True,
+)
+
+### 塔罗牌
+
+divine_matcher = on_command(
+    "占卜",
+    aliases={"塔罗牌占卜", "tarot"},
+    priority=2,
+    block=True,
+)
+
+tarot_matcher = on_command(
+    "塔罗牌",
+    aliases={"塔罗牌单抽", "onetime_tarot"},
     priority=2,
     block=True,
 )

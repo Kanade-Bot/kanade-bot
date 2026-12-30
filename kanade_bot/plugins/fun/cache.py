@@ -1,18 +1,16 @@
 from pathlib import Path
 
-from nonebot import get_plugin_config, require
+from nonebot import require
 from nonebot.adapters.console import Message as ConsoleMessage
 from nonebot.adapters.onebot.v11 import Message as OneBotMessage
 
 from kanade_bot.utils.cache import UserDailyCache
 from kanade_bot.utils.common import PlatformType
 
-from .config import Config
+from .config import cfg
 
 require("nonebot_plugin_localstore")
 from nonebot_plugin_localstore import get_plugin_cache_file
-
-cfg = get_plugin_config(Config).fun
 
 
 class UserDailyWaifuCache(UserDailyCache[Path]):
@@ -44,7 +42,7 @@ class UserDailyWaifuCache(UserDailyCache[Path]):
                 p.unlink()
 
 
-waifu_cache = UserDailyWaifuCache(Path, cfg.cache_file_path)
+waifu_cache = UserDailyWaifuCache(Path, cfg.waifu_cache_file_path)
 
 
 class GroupMessageCache:

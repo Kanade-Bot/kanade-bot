@@ -2,16 +2,13 @@ import asyncio
 from io import BytesIO
 from typing import Literal
 
-from nonebot import get_plugin_config
 from PIL import Image as PILImage
 from pydantic import BaseModel
 
 from kanade_bot.utils.common import HTTPX_CLIENT
 from kanade_bot.utils.image import compress_image
 
-from .config import Config
-
-cfg = get_plugin_config(Config).fun
+from .config import cfg
 
 type LoliconSize = Literal["original", "regular", "small", "thumb", "mini"]
 

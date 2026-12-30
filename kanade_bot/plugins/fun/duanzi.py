@@ -1,7 +1,7 @@
 import json
 import random
 
-from nonebot import get_driver, get_plugin_config, logger
+from nonebot import get_driver, logger
 from nonebot.adapters import Message
 from nonebot.adapters.onebot.v11 import Bot, MessageSegment
 from nonebot.adapters.onebot.v11 import Message as OneBotMessage
@@ -10,9 +10,7 @@ from nonebot.matcher import Matcher
 from kanade_bot.utils.onebot11 import get_bot_info
 from kanade_bot.utils.parse import bool_from_str, parse_arg_message
 
-from .config import Config
-
-cfg = get_plugin_config(Config).fun
+from .config import cfg
 
 duanzi_list: list[str] = []
 

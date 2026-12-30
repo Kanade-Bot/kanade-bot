@@ -2376,10 +2376,28 @@
           "title": "Lolicon Proxy",
           "type": "string"
         },
-        "cache_file": {
-          "default": "cache.json",
+        "waifu_cache_file": {
+          "default": "waifu_cache.json",
           "description": "缓存数据文件路径",
-          "title": "Cache File",
+          "title": "Waifu Cache File",
+          "type": "string"
+        },
+        "tarot_data_file": {
+          "default": "tarot.json",
+          "description": "塔罗牌数据文件路径",
+          "title": "Tarot Data File",
+          "type": "string"
+        },
+        "tarot_image_dir": {
+          "default": "BilibiliTarot",
+          "description": "塔罗牌图片目录名",
+          "title": "Tarot Image Dir",
+          "type": "string"
+        },
+        "tarot_render_cache_dir": {
+          "default": "tarot_cache",
+          "description": "塔罗牌渲染缓存目录名，保存压缩后的正位/逆位牌面",
+          "title": "Tarot Render Cache Dir",
           "type": "string"
         }
       },
@@ -3304,7 +3322,10 @@
         "plus_one_threshold": 0,
         "duanzi_list_file": "duanzi.json",
         "lolicon_proxy": "i.yuki.sh",
-        "cache_file": "cache.json"
+        "waifu_cache_file": "waifu_cache.json",
+        "tarot_data_file": "tarot.json",
+        "tarot_image_dir": "BilibiliTarot",
+        "tarot_render_cache_dir": "tarot_cache"
       }
     },
     "gacha": {

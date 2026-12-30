@@ -65,7 +65,7 @@ tests/chat/                # 真测试；tests/chat_legacy/ 为旧实验不维�
 | model_updater | 配置热更新（web UI；会替换 chat_configs 实例指针） |
 | tts | TTS 反向 WebSocket 网关（推理节点主动拨号，bot 是 server） |
 | tool | 工具杂项：显卡日报/橘鸦AI早报/网安日报周报/MC状态/戳一戳/图片生成等 |
-| summary / fun / gallery / help / imgtool / music / wordle / api60s / command_counter | 群总结 / 段子waifu决斗 / 画廊 / 帮助 / 图片处理 / 点歌 / 猜单词 / 60s新闻 / 命令统计 |
+| summary / fun / gallery / help / imgtool / music / wordle / api60s / command_counter | 群总结 / 段子waifu决斗塔罗 / 画廊 / 帮助 / 图片处理 / 点歌 / 猜单词 / 60s新闻 / 命令统计 |
 
 ### chat 插件结构（速览）
 
